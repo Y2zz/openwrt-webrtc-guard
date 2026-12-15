@@ -29,11 +29,11 @@
 python3 tools/build_ipk.py
 ```
 
-把下载或本地生成的 `luci-app-webrtc-guard_0.1.2-1_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
+把下载或本地生成的 `luci-app-webrtc-guard_0.1.3-1_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.2-1_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.3-1_all.ipk
 ```
 
 依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由 opkg 从与你的固件匹配的软件源安装。不要跨版本安装内核模块。若第三方固件使用 apk，请使用相应 SDK 从源码构建，不要直接安装此 IPK。
@@ -93,7 +93,7 @@ uci commit webrtc-guard
 
 `render` 只检查配置，`apply` 还会执行 `nft -c` 和实际安装。流量卸载关闭后，如旧 flowtable 仍在，请重载防火墙再应用。第三方加速模块需要自行关闭；插件无法完整发现这些模块。
 
-自动更新仅校验 Release 内 `SHA256SUMS`，不是 GPG 签名链；请只信任本仓库发布的资产。
+自动更新仅校验 Release 内 `SHA256SUMS`，不是 GPG 签名链；请只信任本仓库发布的资产。更新通道走 `github.com/.../releases/latest/download/`；若 OpenClash/Fake-IP 拦截 GitHub，请将 `github.com` 与 `githubusercontent.com` 设为 DIRECT。
 
 ## 关闭、恢复与卸载
 
@@ -141,9 +141,9 @@ SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds；本�
 发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；全部必需检查通过后，自动发布 GitHub Release，附上 IPK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.2
-git tag -a v0.1.2 -m 'WebRTC Guard v0.1.2'
-git push origin v0.1.2
+python3 tools/verify.py --tag v0.1.3
+git tag -a v0.1.3 -m 'WebRTC Guard v0.1.3'
+git push origin v0.1.3
 ```
 
 ## 依据

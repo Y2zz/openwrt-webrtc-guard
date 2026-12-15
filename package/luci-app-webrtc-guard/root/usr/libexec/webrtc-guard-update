@@ -10,8 +10,8 @@ WG_STATE=/var/run/webrtc-guard
 WG_UPDATE=/tmp/webrtc-guard-update
 WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
-WG_API="https://api.github.com/repos/${WG_REPO}/releases/latest"
-WG_UA='openwrt-webrtc-guard-update/0.1.2'
+WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
+WG_UA='openwrt-webrtc-guard-update/0.1.3'
 WG_PKG='luci-app-webrtc-guard'
 WG_MANIFEST=
 WG_MODE=run
@@ -74,7 +74,7 @@ version_gt() {
 url_allowed() {
 	local url="$1"
 	case "$url" in
-		https://api.github.com/repos/Y2zz/openwrt-webrtc-guard/*) return 0 ;;
+		https://github.com/Y2zz/openwrt-webrtc-guard/releases/latest/download/*) return 0 ;;
 		https://github.com/Y2zz/openwrt-webrtc-guard/releases/download/*) return 0 ;;
 		https://objects.githubusercontent.com/*) return 0 ;;
 		https://release-assets.githubusercontent.com/*) return 0 ;;
@@ -109,46 +109,33 @@ fetch_url() {
 	[ -s "$out" ]
 }
 
-load_release_metadata() {
+load_release_from_manifest() {
 	local json="$WG_UPDATE/release.json" tag ipk_name sums_url ipk_url name
-	mkdir -p "${WG_UPDATE:?}"
-	rm -rf "${WG_UPDATE:?}"
-	mkdir -p "${WG_UPDATE:?}"
-
-	if [ -n "$WG_MANIFEST" ]; then
-		cp -f "$WG_MANIFEST" "$json" || return 1
-	else
-		fetch_url "$WG_API" "$json" || return 1
-	fi
-
+	cp -f "$WG_MANIFEST" "$json" || return 1
 	command -v jsonfilter >/dev/null 2>&1 || {
-		printf 'jsonfilter is required\n' >&2
+		printf 'jsonfilter is required for --manifest\n' >&2
 		return 1
 	}
-
 	tag="$(jsonfilter -i "$json" -e '@.tag_name')"
 	[ -n "$tag" ] || return 1
 	WG_REMOTE_VERSION="$(normalize_version "$tag")"
 	[ -n "$WG_REMOTE_VERSION" ] || return 1
-
 	ipk_name=""
 	sums_url=""
 	ipk_url=""
-	# Prefer exact package name matching current PKG pattern.
 	while IFS= read -r name; do
 		case "$name" in
 			luci-app-webrtc-guard_*_all.ipk)
 				ipk_name="$name"
-				ipk_url="$(jsonfilter -i "$json" -e "@.assets[@.name=\"$name\"].browser_download_url")"
+				ipk_url=$(jsonfilter -i "$json" -e "@.assets[@.name='$name'].browser_download_url")
 				;;
 			SHA256SUMS)
-				sums_url="$(jsonfilter -i "$json" -e '@.assets[@.name="SHA256SUMS"].browser_download_url')"
+				sums_url=$(jsonfilter -i "$json" -e "@.assets[@.name='SHA256SUMS'].browser_download_url")
 				;;
 		esac
 	done <<EOF
 $(jsonfilter -i "$json" -e '@.assets[*].name')
 EOF
-
 	if [ -z "$ipk_name" ] || [ -z "$ipk_url" ] || [ -z "$sums_url" ]; then
 		printf 'Release assets incomplete (need IPK and SHA256SUMS)\n' >&2
 		return 1
@@ -156,6 +143,50 @@ EOF
 	WG_IPK_NAME="$ipk_name"
 	WG_IPK_URL="$ipk_url"
 	WG_SUMS_URL="$sums_url"
+}
+
+load_release_metadata() {
+	local sums="$WG_UPDATE/SHA256SUMS.remote" line name ver ipk_name
+	mkdir -p "${WG_UPDATE:?}"
+	rm -rf "${WG_UPDATE:?}"
+	mkdir -p "${WG_UPDATE:?}"
+
+	if [ -n "$WG_MANIFEST" ]; then
+		load_release_from_manifest
+		return $?
+	fi
+
+	# Avoid api.github.com (often broken under OpenClash Fake-IP); use latest/download.
+	WG_SUMS_URL="${WG_LATEST_BASE}/SHA256SUMS"
+	fetch_url "$WG_SUMS_URL" "$sums" || {
+		printf '下载 SHA256SUMS 失败；若使用 OpenClash/Fake-IP，请将 github.com 与 githubusercontent.com 设为 DIRECT\n' >&2
+		return 1
+	}
+
+	ipk_name=""
+	while IFS= read -r line; do
+		# "digest  filename" or "digest *filename"
+		name="${line##* }"
+		name="${name#\*}"
+		case "$name" in
+			luci-app-webrtc-guard_*_all.ipk)
+				ipk_name="$name"
+				break
+				;;
+		esac
+	done <"$sums"
+	if [ -z "$ipk_name" ]; then
+		printf 'SHA256SUMS 中未找到 luci-app-webrtc-guard IPK\n' >&2
+		return 1
+	fi
+	# luci-app-webrtc-guard_0.1.3-1_all.ipk -> 0.1.3
+	ver="${ipk_name#luci-app-webrtc-guard_}"
+	ver="${ver%%_all.ipk}"
+	ver="${ver%-*}"
+	WG_REMOTE_VERSION="$(normalize_version "$ver")"
+	[ -n "$WG_REMOTE_VERSION" ] || return 1
+	WG_IPK_NAME="$ipk_name"
+	WG_IPK_URL="${WG_LATEST_BASE}/${ipk_name}"
 }
 
 show_status() {
@@ -172,7 +203,7 @@ do_check_or_update() {
 	now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 	load_release_metadata || {
-		fail_status '无法读取 GitHub Release 元数据'
+		fail_status '无法读取 GitHub Release（检查网络，或将 github.com/githubusercontent.com 直连）'
 		return 1
 	}
 	remote="$WG_REMOTE_VERSION"
