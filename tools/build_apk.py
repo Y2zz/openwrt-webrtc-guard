@@ -148,6 +148,13 @@ def build(output: Path) -> Path:
         for path in [files, *files.rglob("*")]:
             os.utime(path, (0, 0))
         maybe_root_chown(files)
+        # mkpkg records owners by name via /etc/passwd; map this uid to root
+        # so the APK does not ship the build user's name onto the router.
+        idroot = root / "idroot/etc"
+        idroot.mkdir(parents=True)
+        uid, gid = os.getuid(), os.getgid()
+        (idroot / "passwd").write_text(f"root:x:{uid}:{gid}:root:/root:/bin/sh\n")
+        (idroot / "group").write_text(f"root:x:{gid}:\n")
         postinst = scripts / "post-install"
         prerm = scripts / "pre-deinstall"
         postinst.write_text(hook_script("postinst"))
@@ -158,6 +165,7 @@ def build(output: Path) -> Path:
         os.utime(prerm, (0, 0))
         cmd = [
             str(apk),
+            "--root", str(root / "idroot"),
             "mkpkg",
             "--no-xattrs",
             "--compat=3.0.0",

@@ -49,7 +49,9 @@ def main(report, version, pkg):
             if docker("exec", router, *command, check=False, timeout=15).returncode == 0:
                 return
             time.sleep(1)
-        raise RuntimeError("OpenWrt fixture did not become ready")
+        docker("exec", router, "ip", "addr", check=False)
+        docker("exec", router, "uci", "show", "network", check=False)
+        raise RuntimeError("OpenWrt fixture did not become ready: " + " ".join(command))
 
     try:
         architecture = docker("info", "--format", "{{.Architecture}}").stdout.strip()
@@ -87,8 +89,16 @@ def main(report, version, pkg):
         netmask = str(ipaddress.ip_network(f"{address}/{length}", strict=False).netmask)
         docker("exec", router, "sh", "-c", "mkdir -p /var/run/ubus; /sbin/ubusd -s /var/run/ubus/ubus.sock >/tmp/ubusd.log 2>&1 &")
         wait_for("ip", "link", "show", "dev", "br-lan")
-        for key, value in (("ipaddr", address), ("netmask", netmask), ("gateway", gateway), ("dns", "127.0.0.11")):
-            docker("exec", router, "uci", "set", f"network.lan.{key}={value}")
+        # 25.x stores lan addresses as CIDR lists; 24.x still uses ipaddr+netmask.
+        if pkg == "apk":
+            docker("exec", router, "uci", "-q", "delete", "network.lan.ipaddr", check=False)
+            docker("exec", router, "uci", "-q", "delete", "network.lan.netmask", check=False)
+            docker("exec", router, "uci", "add_list", f"network.lan.ipaddr={address}/{length}")
+            docker("exec", router, "uci", "set", f"network.lan.gateway={gateway}")
+            docker("exec", router, "uci", "set", "network.lan.dns=127.0.0.11")
+        else:
+            for key, value in (("ipaddr", address), ("netmask", netmask), ("gateway", gateway), ("dns", "127.0.0.11")):
+                docker("exec", router, "uci", "set", f"network.lan.{key}={value}")
         docker("exec", router, "uci", "commit", "network")
         docker("exec", router, "/etc/init.d/network", "reload")
         wait_for("sh", "-c", f"ip -4 addr show dev br-lan | grep -F 'inet {address}/'")
