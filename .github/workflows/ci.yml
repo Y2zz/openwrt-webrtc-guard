@@ -38,6 +38,8 @@ jobs:
           APK: ${{ github.workspace }}/.tools/apk-prefix/bin/apk
           LD_LIBRARY_PATH: ${{ github.workspace }}/.tools/apk-prefix/lib
         run: |
+          set -eux
+          ls -la "$(dirname "$APK")" "$(dirname "$APK")/../lib"
           "$APK" --version
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             python3 -u tools/verify.py --tag "$GITHUB_REF_NAME"

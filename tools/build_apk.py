@@ -54,11 +54,14 @@ def find_apk() -> Path:
 
 def apk_env(apk: Path) -> dict[str, str]:
     env = os.environ.copy()
-    lib = apk.resolve().parent.parent / "lib"
-    if lib.is_dir():
+    prefix = apk.resolve().parent.parent
+    # Ubuntu meson uses lib/<triplet> unless --libdir=lib is passed.
+    libs = [prefix / "lib", *sorted(prefix.glob("lib/*-linux-gnu"))]
+    extras = os.pathsep.join(str(path) for path in libs if path.is_dir())
+    if extras:
         for key in ("DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH"):
             current = env.get(key, "")
-            env[key] = str(lib) if not current else f"{lib}{os.pathsep}{current}"
+            env[key] = extras if not current else f"{extras}{os.pathsep}{current}"
     return env
 
 

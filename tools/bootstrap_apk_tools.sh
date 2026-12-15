@@ -8,11 +8,12 @@ SRC="${APK_SRC:-/tmp/apk-tools-src/apk-tools}"
 COMMIT="${APK_COMMIT:-b5a31c0d865342ad80be10d68f1bb3d3ad9b0866}"
 ARCHIVE_URL="https://github.com/alpinelinux/apk-tools/archive/${COMMIT}.tar.gz"
 
-if [ -x "$PREFIX/bin/apk" ]; then
-	if "$PREFIX/bin/apk" --version >/dev/null 2>&1; then
-		printf '%s\n' "$PREFIX/bin/apk"
-		exit 0
-	fi
+# Debian/Ubuntu meson defaults to lib/<triplet>; pin libdir so libapk sits next to bin/.
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+if [ -x "$PREFIX/bin/apk" ] && "$PREFIX/bin/apk" --version >/dev/null 2>&1; then
+	printf '%s\n' "$PREFIX/bin/apk"
+	exit 0
 fi
 
 if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
@@ -52,8 +53,11 @@ if [ ! -f "$SRC/meson.build" ]; then
 	rm -rf "$work"
 fi
 
+rm -rf "$SRC/build"
 meson setup "$SRC/build" "$SRC" \
 	--prefix="$PREFIX" \
+	--bindir=bin \
+	--libdir=lib \
 	-Dminimal=false \
 	-Ddocs=disabled \
 	-Dhelp=disabled \
@@ -63,4 +67,10 @@ meson setup "$SRC/build" "$SRC" \
 	-Dzstd=disabled
 meson compile -C "$SRC/build" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf 4)"
 meson install -C "$SRC/build"
+if [ ! -x "$PREFIX/bin/apk" ]; then
+	printf 'apk missing after meson install; prefix contents:\n' >&2
+	find "$PREFIX" -type f >&2 || true
+	exit 1
+fi
+"$PREFIX/bin/apk" --version
 printf '%s\n' "$PREFIX/bin/apk"
