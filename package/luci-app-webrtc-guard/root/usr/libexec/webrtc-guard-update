@@ -98,12 +98,16 @@ fetch_url() {
 		printf 'Refusing download from untrusted URL\n' >&2
 		return 1
 	}
-	if command -v uclient-fetch >/dev/null 2>&1; then
+	# uclient-fetch/BusyBox wget hang on Fake-IP (198.18.0.0/16) TLS;
+	# curl sends SNI and completes the same path.
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --connect-timeout 20 --max-time 60 -A "$WG_UA" -o "$out" "$url" || return 1
+	elif command -v uclient-fetch >/dev/null 2>&1; then
 		uclient-fetch -q -T 20 -O "$out" "$url" || return 1
 	elif command -v wget >/dev/null 2>&1; then
 		wget -q -T 20 -O "$out" --user-agent="$WG_UA" "$url" || return 1
 	else
-		printf 'uclient-fetch or wget is required\n' >&2
+		printf 'curl, uclient-fetch or wget is required\n' >&2
 		return 1
 	fi
 	[ -s "$out" ]

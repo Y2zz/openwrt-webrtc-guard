@@ -9,6 +9,17 @@
 var helper = '/usr/libexec/webrtc-guard';
 var updater = '/usr/libexec/webrtc-guard-update';
 
+function loadCss() {
+	if (document.getElementById('webrtc-guard-css'))
+		return;
+	document.head.appendChild(E('link', {
+		id: 'webrtc-guard-css',
+		rel: 'stylesheet',
+		type: 'text/css',
+		href: L.resource('view/webrtc-guard.css')
+	}));
+}
+
 function getStatus() {
 	return fs.exec(helper, ['status']).then(function(result) {
 		if (result.code !== 0)
@@ -25,74 +36,223 @@ function getUpdateStatus() {
 	});
 }
 
-function formatUpdate(data) {
+function counterFor(rules, comment) {
+	var escaped = comment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	var match = String(rules || '').match(new RegExp('packets (\\d+) bytes (\\d+)[^\\n]*' + escaped));
+	return match ? Number(match[1]) : 0;
+}
+
+function formatCount() {
 	var parts = [];
-	if (data.checked_at)
-		parts.push('上次检查：' + data.checked_at);
-	else
-		parts.push('尚未检查更新');
-	if (data.installed)
-		parts.push('已安装：' + data.installed);
-	if (data.remote)
-		parts.push('远端：' + data.remote);
-	if (data.result)
-		parts.push('结果：' + data.result);
-	if (data.message)
-		parts.push(data.message);
-	return parts.join('；');
+	var i;
+	for (i = 0; i < arguments.length; i += 2) {
+		if (i + 1 >= arguments.length)
+			break;
+		parts.push(arguments[i] + ' ' + arguments[i + 1]);
+	}
+	return parts.join(' · ');
+}
+
+function protectionSummary(data) {
+	if (data.error)
+		return { text: '应用失败', kind: 'is-bad' };
+	if (data.configured && data.active)
+		return { text: '防护中', kind: 'is-ok' };
+	if (data.configured && !data.active)
+		return { text: '已启用，规则未加载', kind: 'is-warn' };
+	if (!data.configured && data.active)
+		return { text: '已关闭，规则仍在', kind: 'is-warn' };
+	return { text: '未启用', kind: '' };
+}
+
+function modeLabel(mode) {
+	return mode === 'strict' ? '严格' : '普通';
+}
+
+function updateSummary(update) {
+	var result = update.result || 'never';
+	var remote = update.remote || '';
+	var installed = update.installed || '';
+	if (result === 'up_to_date')
+		return { text: '已是最新' + (installed ? '（' + installed + '）' : ''), kind: 'is-ok' };
+	if (result === 'available')
+		return { text: '可更新到 ' + (remote || '新版本'), kind: 'is-warn' };
+	if (result === 'updated')
+		return { text: '已更新到 ' + (installed || remote), kind: 'is-ok' };
+	if (result === 'error')
+		return { text: update.message || '检查失败', kind: 'is-bad' };
+	return { text: '尚未检查' + (installed ? '（已安装 ' + installed + '）' : ''), kind: 'webrtc-guard-muted' };
+}
+
+function setState(el, summary) {
+	el.textContent = summary.text;
+	el.className = 'webrtc-guard-state ' + (summary.kind || '');
+}
+
+function validatePort(section, value) {
+	if (!value)
+		return true;
+	if (!/^[1-9][0-9]{0,4}(-[1-9][0-9]{0,4})?$/.test(value))
+		return '填写端口或范围，例如 3478、19302-19309';
+	var parts = value.split('-').map(Number);
+	return parts[0] <= 65535 && (parts.length === 1 ||
+		(parts[1] <= 65535 && parts[0] <= parts[1])) ? true : '端口范围必须在 1–65535 内且升序';
 }
 
 return view.extend({
 	render: function() {
 		var m, s, o;
-		var state = E('p', {}, '正在读取状态…');
-		var updateState = E('p', {}, '正在读取更新状态…');
-		var details = E('pre', { 'style': 'white-space:pre-wrap;max-height:22em;overflow:auto' });
+		var self = this;
+		var busy = false;
+
+		loadCss();
+
+		var alertBox = E('div', { 'class': 'alert-message warning webrtc-guard-alert', 'hidden': '' });
+		var versionEl = E('span', {}, '读取中…');
+		var protectEl = E('span', { 'class': 'webrtc-guard-state' }, '读取中…');
+		var interceptEl = E('span', {}, '—');
+		var allowEl = E('span', {}, '—');
+		var updateEl = E('span', { 'class': 'webrtc-guard-state' }, '读取中…');
+		var rulesEl = E('pre', { 'class': 'webrtc-guard-rules' }, '尚无规则。');
+
+		var kv = E('table', { 'class': 'table webrtc-guard-kv' }, [
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, '版本'),
+				E('td', { 'class': 'td left' }, [versionEl])
+			]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, '防护'),
+				E('td', { 'class': 'td left' }, [protectEl])
+			]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, '拦截'),
+				E('td', { 'class': 'td left' }, [interceptEl])
+			]),
+			E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, '放行'),
+				E('td', { 'class': 'td left' }, [allowEl])
+			])
+		]);
+
 		var refresh = function() {
 			return Promise.all([getStatus(), getUpdateStatus()]).then(function(results) {
 				var data = results[0];
 				var update = results[1];
-				var message = data.active ? '防护规则已加载' : '防护规则未加载';
-				if (data.configured && !data.active)
-					message += '；配置已启用，但尚未成功应用';
-				if (!data.configured && data.active)
-					message += '；配置已关闭，旧规则尚未移除';
-				if (data.error)
-					message += '。最近一次操作失败：' + data.error;
-				state.textContent = message;
-				state.style.color = data.error || (data.configured && !data.active) ? '#b42318' : '';
-				details.textContent = data.rules || '没有活动规则。计数只反映拦截命中，不能证明不存在 IP 泄露。';
-				updateState.textContent = formatUpdate(update);
-				updateState.style.color = update.result === 'error' ? '#b42318' : '';
+				var summary = protectionSummary(data);
+				var extra = [];
+				if (data.mode)
+					extra.push(modeLabel(data.mode) + '模式');
+				if (data.allow_cloudflare_tunnel)
+					extra.push('Tunnel 放行开');
+				versionEl.textContent = data.version || update.installed || '未知';
+				setState(protectEl, {
+					text: extra.length ? summary.text + ' · ' + extra.join(' · ') : summary.text,
+					kind: summary.kind
+				});
+				interceptEl.textContent = formatCount(
+					'STUN', counterFor(data.rules, 'WebRTC Guard: STUN UDP'),
+					'端口', counterFor(data.rules, 'WebRTC Guard: UDP ports') +
+						counterFor(data.rules, 'WebRTC Guard: TCP ports')
+				);
+				allowEl.textContent = formatCount(
+					'Tunnel UDP', counterFor(data.rules, 'WebRTC Guard: Cloudflare Tunnel UDP'),
+					'Tunnel TCP', counterFor(data.rules, 'WebRTC Guard: Cloudflare Tunnel TCP'),
+					'STUN 特征', counterFor(data.rules, 'WebRTC Guard: STUN bypass')
+				);
+				setState(updateEl, updateSummary(update));
+				rulesEl.textContent = data.rules || '没有活动规则。计数只反映拦截命中，不能证明不存在 IP 泄露。';
+				if (data.error) {
+					alertBox.hidden = false;
+					alertBox.textContent = data.error;
+				} else {
+					alertBox.hidden = true;
+					alertBox.textContent = '';
+				}
 			}).catch(function(error) {
-				state.textContent = '无法读取状态：' + error.message;
-				state.style.color = '#b42318';
+				setState(protectEl, { text: '无法读取状态', kind: 'is-bad' });
+				alertBox.hidden = false;
+				alertBox.textContent = error.message;
 			});
 		};
 
-		m = new form.Map('webrtc-guard', 'WebRTC 防护',
-			'通过拦截经过路由器的 STUN 探测和常用 TURN 端口，降低 WebRTC 暴露出口 IP 的风险。' +
-			'本插件无法关闭浏览器 WebRTC API、阻止本机地址收集，或识别 TCP 443 上的加密 TURN。' +
-			'代理/VPN 隧道内的流量也可能无法识别。需要严格防泄露时，请同时配置浏览器。');
-		s = m.section(form.NamedSection, 'main', 'guard', '防护设置');
-		s.addremove = false;
+		var runLocked = function(task) {
+			if (busy)
+				return Promise.resolve();
+			busy = true;
+			return task().then(function() {
+				busy = false;
+				return refresh();
+			}, function(error) {
+				busy = false;
+				return refresh().then(function() {
+					throw error;
+				});
+			});
+		};
 
-		o = s.option(form.Flag, 'enabled', '启用防护');
+		var applyBtn = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(self, function() {
+				return runLocked(function() {
+					return fs.exec(helper, ['apply']).then(function(result) {
+						if (result.code !== 0)
+							ui.addNotification(null, E('p', {}, result.stderr || '重新加载失败'), 'error');
+						else
+							ui.addNotification(null, E('p', {}, '已按当前保存的配置重新加载规则'), 'info');
+					});
+				});
+			})
+		}, '重新加载规则');
+
+		var overview = E('div', { 'class': 'webrtc-guard-overview' }, [
+			alertBox,
+			kv,
+			E('div', { 'class': 'webrtc-guard-actions' }, [applyBtn]),
+			E('p', { 'class': 'webrtc-guard-note' },
+				'改选项后用页面底部的「保存并应用」。' +
+				'「重新加载规则」只安装已经保存的配置，不会写入未保存的修改。' +
+				'启用前请在「网络 → 防火墙」关闭软硬件流量卸载。'),
+			E('details', { 'class': 'webrtc-guard-diag' }, [
+				E('summary', {}, 'nft 规则与计数'),
+				rulesEl
+			])
+		]);
+
+		m = new form.Map('webrtc-guard', 'WebRTC 防护',
+			'拦截经过本路由器的 STUN/TURN 探测，降低网页获取真实出口 IP 的风险。' +
+			'不能关闭浏览器 WebRTC，也不能识别 TCP 443 上的加密 TURN。');
+		s = m.section(form.NamedSection, 'main', 'guard');
+		s.addremove = false;
+		s.tab('overview', '运行概况');
+		s.tab('protect', '基础防护', '先选入口接口和模式，再保存。');
+		s.tab('except', '端口与例外', '通话、打洞和 Tunnel 需要的放行放在这里。');
+		s.tab('update', '软件更新', '更新源固定为本项目的 GitHub Releases。');
+
+		o = s.taboption('overview', form.DummyValue, '_overview');
+		o.rawhtml = true;
+		o.readonly = true;
+		o.title = '';
+		o.renderWidget = function() {
+			return overview;
+		};
+
+		o = s.taboption('protect', form.Flag, 'enabled', '启用防护');
 		o.rmempty = false;
 		o.default = '0';
+		o.description = '关闭后移除本插件规则，其它防火墙策略不变。';
 
-		o = s.option(form.ListValue, 'mode', '防护模式');
+		o = s.taboption('protect', form.ListValue, 'mode', '防护模式');
 		o.value('balanced', '普通：STUN 特征 + 常用端口');
-		o.value('strict', '严格：额外拦截非白名单 UDP');
+		o.value('strict', '严格：再拦截未放行的 UDP');
 		o.default = 'balanced';
 		o.rmempty = false;
-		o.description = '普通模式也会影响使用 STUN/TURN 的通话。严格模式还可能影响 HTTP/3、游戏、UDP VPN 和其他 UDP 应用；仍无法保证完全防泄露。';
+		o.description = '普通模式会影响 STUN/TURN 通话。严格模式还可能影响 HTTP/3、游戏和 UDP VPN。';
 
-		o = s.option(widgets.DeviceSelect, 'interfaces', '受控入口接口');
+		o = s.taboption('protect', widgets.DeviceSelect, 'interfaces', '受控入口接口');
 		o.multiple = true;
 		o.noaliases = true;
 		o.rmempty = false;
-		o.description = '选择客户端流量进入路由器的 Linux 接口，通常为 br-lan；访客网桥需单独加入。不要填 UCI 网络名称 lan。仅覆盖经过本路由器 IP 协议栈的流量。';
+		o.description = '客户端进入路由器的 Linux 接口，一般为 br-lan；访客网桥需另加。不要填 UCI 的 lan。';
 		o.validate = function(section, value) {
 			if (!value || !value.length)
 				return '至少选择一个受控入口接口';
@@ -103,96 +263,76 @@ return view.extend({
 			return true;
 		};
 
-		function validatePort(section, value) {
-			if (!value) return true;
-			if (!/^[1-9][0-9]{0,4}(-[1-9][0-9]{0,4})?$/.test(value))
-				return '填写端口或范围，例如 3478、19302-19309';
-			var parts = value.split('-').map(Number);
-			return parts[0] <= 65535 && (parts.length === 1 ||
-				(parts[1] <= 65535 && parts[0] <= parts[1])) ? true : '端口范围必须在 1–65535 内且升序';
-		}
-
-		o = s.option(form.DynamicList, 'blocked_ports', '封禁的 TCP/UDP 目标端口');
+		o = s.taboption('except', form.DynamicList, 'blocked_ports', '封禁的 TCP/UDP 目标端口');
 		o.validate = validatePort;
-		o.description = '默认 3478、5349。UDP STUN 特征识别不依赖端口；此列表用于补充封禁，可能影响其他使用相同端口的服务。';
+		o.description = '默认 3478、5349。STUN 特征识别不看端口；此列表只做补充封禁。';
 
-		o = s.option(form.Flag, 'allow_cloudflare_tunnel', '放行 Cloudflare Tunnel');
+		o = s.taboption('except', form.Flag, 'allow_cloudflare_tunnel', '放行 Cloudflare Tunnel');
 		o.rmempty = false;
 		o.default = '1';
-		o.description = '按目标端口放行 UDP/TCP 7844（cloudflared 连 Cloudflare 边缘的 QUIC/HTTP2）。' +
-			'与 Tailscale 的 STUN SOFTWARE 特征放行不同：Tunnel 不是 STUN，只能靠端口识别。' +
-			'开启后严格模式也不会拦截该端口；关闭则仅按当前模式与白名单处理。';
+		o.description = '放行 UDP/TCP 7844。cloudflared 走 QUIC/HTTP2，不是 STUN。';
 
-		o = s.option(form.DynamicList, 'stun_bypass_words', 'STUN 放行特征');
+		o = s.taboption('except', form.DynamicList, 'stun_bypass_words', 'STUN 放行特征');
 		o.validate = function(section, value) {
-			if (!value) return true;
+			if (!value)
+				return true;
 			var values = Array.isArray(value) ? value : [value];
-			if (values.length > 16) return '放行特征词最多 16 个';
+			if (values.length > 16)
+				return '放行特征词最多 16 个';
 			if (values.some(function(word) {
 				return !/^[A-Za-z0-9._-]{1,20}$/.test(word);
-			})) return '特征词无效：仅允许字母、数字、点、下划线和连字符，最长 20 字节';
+			})) return '仅允许字母、数字、点、下划线和连字符，最长 20 字节';
 			return true;
 		};
-		o.description = 'STUN 请求首个属性为 SOFTWARE 且值等于特征词时放行。Tailscale 的 STUN 带 SOFTWARE=tailnode，加入后不影响打洞；浏览器裸 STUN 探测仍被拦截。';
+		o.description = '首个属性为 SOFTWARE 且值匹配时放行。Tailscale 填 tailnode。';
 
-		o = s.option(form.DynamicList, 'udp_allow_ports', '严格模式 UDP 放行端口');
+		o = s.taboption('except', form.DynamicList, 'udp_allow_ports', '严格模式 UDP 放行端口');
 		o.depends('mode', 'strict');
 		o.retain = true;
 		o.validate = validatePort;
-		o.description = '默认保留 DNS、DHCP、NTP、DHCPv6。STUN 特征和封禁端口优先于此白名单；' +
-			'Cloudflare Tunnel 端口放行（若启用）优先于本列表。白名单中的加密流量仍可能绕过。';
+		o.description = '默认 DNS、DHCP、NTP、DHCPv6。STUN 拦截优先于这份名单。';
 
-		o = s.option(form.Flag, 'auto_update', '自动更新');
-		o.rmempty = false;
-		o.default = '0';
-		o.description = '每天定时从 GitHub Releases（Y2zz/openwrt-webrtc-guard）检查并安装新版本。' +
-			'仅校验 SHA256SUMS，不是签名信任链。默认关闭。';
+		o = s.taboption('update', form.DummyValue, '_update_status', '更新状态');
+		o.rawhtml = true;
+		o.renderWidget = function() {
+			return updateEl;
+		};
 
-		o = s.option(form.Value, 'auto_update_hour', '自动更新时刻（小时）');
-		o.datatype = 'range(0,23)';
-		o.default = '3';
-		o.rmempty = false;
-		o.depends('auto_update', '1');
-		o.description = '每天该整点（路由器本地时区）执行检查；保存并应用后写入 crontab。';
-
-		var button = E('button', {
-			'class': 'cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, function() {
-				return fs.exec(helper, ['apply']).then(function(result) {
-					if (result.code !== 0)
-						ui.addNotification(null, E('p', {}, result.stderr || '应用失败'), 'error');
-					return refresh();
-				});
-			})
-		}, '重新应用已保存的配置');
-
-		var updateButton = E('button', {
-			'class': 'cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, function() {
-				ui.addNotification(null, E('p', {}, '正在检查并更新…'), 'info');
+		o = s.taboption('update', form.Button, '_check_update', '手动检查');
+		o.inputtitle = '检查更新';
+		o.inputstyle = 'action';
+		o.onclick = function() {
+			return runLocked(function() {
+				ui.addNotification(null, E('p', {}, '正在检查更新…'), 'info');
 				return fs.exec(updater, ['run']).then(function(result) {
 					if (result.code !== 0)
 						ui.addNotification(null, E('p', {}, result.stderr || result.stdout || '更新失败'), 'error');
 					else
 						ui.addNotification(null, E('p', {}, result.stdout || '更新检查完成'), 'info');
-					return refresh();
 				});
-			})
-		}, '立即检查并更新');
+			});
+		};
+
+		o = s.taboption('update', form.Flag, 'auto_update', '每天自动更新');
+		o.rmempty = false;
+		o.default = '0';
+		o.description = '开启后按设定时刻自动检查并安装。';
+
+		o = s.taboption('update', form.Value, 'auto_update_hour', '检查时刻（小时）');
+		o.datatype = 'range(0,23)';
+		o.default = '3';
+		o.rmempty = false;
+		o.depends('auto_update', '1');
+		o.description = '路由器本地时区的整点。保存并应用后写入 crontab。';
 
 		return m.render().then(function(map) {
+			var tab = map.querySelector('.cbi-tabmenu [data-tab="overview"]') ||
+				map.querySelector('.cbi-tabmenu [data-tab-id="overview"]');
+			if (tab)
+				tab.click();
 			poll.add(refresh, 5);
 			refresh();
-			return E('div', {}, [map,
-				E('div', { 'class': 'cbi-section' }, [
-					E('h3', {}, '运行状态'), state,
-					E('p', {}, '启用前请先在“网络 → 防火墙”关闭软件和硬件流量卸载。修改配置后点击“保存并应用”，再检查这里的结果。'),
-					button,
-					E('h3', {}, '软件更新'), updateState,
-					E('p', {}, '更新源固定为 GitHub Releases。手动检查不受“自动更新”开关限制。'),
-					updateButton,
-					E('details', {}, [E('summary', {}, '查看规则及拦截计数'), details])
-				])]);
+			return E('div', { 'class': 'webrtc-guard' }, [map]);
 		});
 	}
 });

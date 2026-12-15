@@ -29,14 +29,14 @@
 python3 tools/build_ipk.py
 ```
 
-把下载或本地生成的 `luci-app-webrtc-guard_0.1.4-1_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
+把下载或本地生成的 `luci-app-webrtc-guard_0.1.5-6_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.4-1_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.5-6_all.ipk
 ```
 
-依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由 opkg 从与你的固件匹配的软件源安装。不要跨版本安装内核模块。若第三方固件使用 apk，请使用相应 SDK 从源码构建，不要直接安装此 IPK。
+依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`curl`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由 opkg 从与你的固件匹配的软件源安装。不要跨版本安装内核模块。若第三方固件使用 apk，请使用相应 SDK 从源码构建，不要直接安装此 IPK。
 
 安装后刷新 LuCI 页面；菜单未出现时重新登录。首次安装默认不拦截流量。
 
@@ -44,8 +44,9 @@ opkg install /tmp/luci-app-webrtc-guard_0.1.4-1_all.ipk
 
 1. 在“网络 → 防火墙”关闭软件和硬件流量卸载，保存并应用。插件不会自行修改这些设置。
 2. 在“服务 → WebRTC 防护”选择受控入口 Linux 接口。常见值为 `br-lan`，访客网桥需额外选择；此处不是 UCI 的 `lan` 网络名称。
-3. 先选择普通模式，启用并“保存并应用”。检查运行状态是否显示规则已加载；需要时点击“重新应用已保存的配置”。
-4. 检查网页、DNS、IPv6 和实际代理/VPN场景，再评估是否使用严格模式。
+3. 先看页面顶部的「运行概况」，再在「基础防护」启用并选择接口与模式，点「保存并应用」。
+4. Tunnel / Tailscale 放行在「端口与例外」；自动更新在「软件更新」。
+5. 检查网页、DNS、IPv6 和实际代理/VPN场景，再评估是否使用严格模式。
 
 普通模式也会影响使用 STUN/TURN 的通话。严格模式还可能影响 HTTP/3、游戏、UDP VPN、NTP 以外的 UDP 服务。白名单不是应用识别，使用白名单端口的非 STUN 数据仍会放行。
 

@@ -1,0 +1,96 @@
+/* Scoped to this view; colors follow the active LuCI theme. */
+.webrtc-guard-overview {
+	margin: 0;
+}
+
+.webrtc-guard [data-tab="overview"] > .cbi-value {
+	display: block;
+	padding: 0;
+	border: 0;
+}
+
+.webrtc-guard [data-tab="overview"] .cbi-value-title {
+	display: none;
+}
+
+.webrtc-guard [data-tab="overview"] .cbi-value-field {
+	margin: 0;
+	width: 100%;
+	float: none;
+}
+
+.webrtc-guard-kv {
+	width: 100%;
+	max-width: 48rem;
+}
+
+.webrtc-guard-kv .td:first-child {
+	width: 7.5rem;
+	white-space: nowrap;
+	color: var(--text-color-medium, inherit);
+}
+
+.webrtc-guard-state {
+	font-weight: 600;
+}
+
+.webrtc-guard-state.is-ok {
+	color: var(--success-color, #2c7a3f);
+}
+
+.webrtc-guard-state.is-warn {
+	color: var(--warn-color, #9a6700);
+}
+
+.webrtc-guard-state.is-bad {
+	color: var(--error-color, #b42318);
+}
+
+.webrtc-guard-muted {
+	color: var(--text-color-medium, inherit);
+}
+
+.webrtc-guard-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin: 0.85rem 0 0;
+}
+
+.webrtc-guard-note {
+	margin: 0.65rem 0 0;
+	max-width: 65ch;
+	line-height: 1.45;
+	color: var(--text-color-medium, inherit);
+}
+
+.webrtc-guard-diag {
+	margin: 0.85rem 0 0;
+}
+
+.webrtc-guard-rules {
+	margin: 0.5rem 0 0;
+	max-height: 22em;
+	overflow: auto;
+	padding: 0.6rem 0.75rem;
+	white-space: pre-wrap;
+	font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	background: var(--background-color-medium, rgba(0, 0, 0, 0.04));
+}
+
+.webrtc-guard-alert {
+	margin: 0 0 0.75rem;
+}
+
+.webrtc-guard .cbi-map-descr {
+	max-width: 65ch;
+	line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+	.webrtc-guard-kv .td:first-child {
+		width: auto;
+		display: block;
+		padding-bottom: 0;
+	}
+}

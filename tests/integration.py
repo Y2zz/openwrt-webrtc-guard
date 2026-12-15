@@ -206,7 +206,7 @@ if __name__ == "__main__":
     parser.add_argument("--ipv4", required=True)
     parser.add_argument("--ipv6", default="fd42:7767::1")
     parser.add_argument("--mac", required=True)
-    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.4-1_all.ipk")
+    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.5-6_all.ipk")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suite = Suite(args)

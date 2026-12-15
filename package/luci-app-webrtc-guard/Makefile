@@ -2,8 +2,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-webrtc-guard
-PKG_VERSION:=0.1.4
-PKG_RELEASE:=1
+PKG_VERSION:=0.1.5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
 
@@ -14,7 +14,7 @@ define Package/luci-app-webrtc-guard
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=WebRTC network traffic guard
-  DEPENDS:=+luci-base +firewall4 +nftables-json +flock +uclient-fetch +ca-bundle +jsonfilter
+  DEPENDS:=+luci-base +firewall4 +nftables-json +flock +curl +uclient-fetch +ca-bundle +jsonfilter
 endef
 
 define Package/luci-app-webrtc-guard/description

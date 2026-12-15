@@ -211,6 +211,12 @@ apply_rules() {
 	logger -t webrtc-guard -p daemon.notice -- "Applied mode=$WG_MODE allow_cf=$WG_ALLOW_CF"
 }
 
+package_version() {
+	local line
+	line="$(opkg list-installed luci-app-webrtc-guard 2>/dev/null | head -n 1)"
+	printf '%s' "${line##* - }"
+}
+
 show_status() {
 	local active=0 rules='' error=''
 	load_settings
@@ -222,6 +228,7 @@ show_status() {
 	json_add_boolean active "$active"
 	json_add_string mode "$WG_MODE"
 	json_add_boolean allow_cloudflare_tunnel "$([ "$WG_ALLOW_CF" = 1 ] && printf 1 || printf 0)"
+	json_add_string version "$(package_version)"
 	json_add_string error "$error"
 	json_add_string rules "$rules"
 	json_dump
