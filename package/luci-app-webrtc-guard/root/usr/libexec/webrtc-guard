@@ -10,6 +10,8 @@ WG_TMP=
 WG_INTERFACES=
 WG_PORTS=
 WG_ALLOW=
+WG_BYPASS=
+WG_ALLOW_CF=1
 WG_ERROR=
 WG_COUNT=0
 
@@ -26,6 +28,7 @@ load_settings() {
 	config_load webrtc-guard
 	config_get WG_ENABLED main enabled 0
 	config_get WG_MODE main mode balanced
+	config_get WG_ALLOW_CF main allow_cloudflare_tunnel 1
 }
 
 add_interface() {
@@ -81,6 +84,27 @@ add_port() {
 	esac
 }
 
+word_to_hex() {
+	printf '%s' "$1" | awk 'BEGIN{for(i=32;i<127;i++)m[sprintf("%c",i)]=i}{for(i=1;i<=length($0);i++)printf "%02x",m[substr($0,i,1)]}'
+}
+
+add_bypass_word() {
+	local word="$1"
+	WG_COUNT=$((WG_COUNT + 1))
+	case "$word" in
+		''|*[!A-Za-z0-9._-]*) WG_ERROR='放行特征词无效；只允许字母、数字、点、下划线和连字符。'; return ;;
+	esac
+	if [ "${#word}" -gt 20 ]; then
+		WG_ERROR='放行特征词最长 20 字节。'
+		return
+	fi
+	if [ "$WG_COUNT" -gt 16 ]; then
+		WG_ERROR='放行特征词最多 16 个。'
+		return
+	fi
+	WG_BYPASS="${WG_BYPASS:+$WG_BYPASS }$word"
+}
+
 check_offload() {
 	local software hardware
 	config_get_bool software "$1" flow_offloading 0
@@ -93,6 +117,7 @@ check_offload() {
 validate_settings() {
 	case "$WG_ENABLED" in 0|1) ;; *) fail '启用开关必须为 0 或 1。'; return 1 ;; esac
 	case "$WG_MODE" in balanced|strict) ;; *) fail '不支持的防护模式。'; return 1 ;; esac
+	case "$WG_ALLOW_CF" in 0|1) ;; *) fail 'Cloudflare Tunnel 放行开关必须为 0 或 1。'; return 1 ;; esac
 	WG_COUNT=0
 	config_list_foreach main interfaces add_interface
 	[ -n "$WG_INTERFACES" ] || WG_ERROR='请至少选择一个受控入口接口。'
@@ -100,6 +125,8 @@ validate_settings() {
 	config_list_foreach main blocked_ports add_port blocked
 	WG_COUNT=0
 	config_list_foreach main udp_allow_ports add_port allowed
+	WG_COUNT=0
+	config_list_foreach main stun_bypass_words add_bypass_word
 	[ -z "$WG_ERROR" ] || { fail "$WG_ERROR"; return 1; }
 	config_load firewall
 	config_foreach check_offload defaults
@@ -107,6 +134,7 @@ validate_settings() {
 }
 
 render_rules() {
+	local word hex bits minlen
 	cat <<EOF
 table inet webrtc_guard
 flush table inet webrtc_guard
@@ -114,6 +142,20 @@ table inet webrtc_guard {
 	chain guard_prerouting {
 		type filter hook prerouting priority -310; policy accept;
 		iifname != { $WG_INTERFACES } return
+EOF
+	if [ "$WG_ALLOW_CF" = 1 ]; then
+		# cloudflared uses UDP/TCP 7844 to Cloudflare edge (QUIC / HTTP2). Not STUN.
+		printf '\t\tmeta l4proto udp udp dport 7844 counter accept comment "WebRTC Guard: Cloudflare Tunnel UDP"\n'
+		printf '\t\tmeta l4proto tcp tcp dport 7844 counter accept comment "WebRTC Guard: Cloudflare Tunnel TCP"\n'
+	fi
+	for word in $WG_BYPASS; do
+		hex="$(word_to_hex "$word")"
+		bits=$(( ${#hex} * 4 ))
+		minlen=$(( 32 + ${#hex} / 2 ))
+		printf '\t\tmeta l4proto udp udp length >= %d @th,224,16 0x8022 @th,256,%d 0x%s counter accept comment "WebRTC Guard: STUN bypass %s"\n' \
+			"$minlen" "$bits" "$hex" "$word"
+	done
+	cat <<EOF
 		meta l4proto udp udp length >= 28 @th,64,16 & 0xc000 == 0 @th,96,32 0x2112a442 counter drop comment "WebRTC Guard: STUN UDP"
 EOF
 	if [ -n "$WG_PORTS" ]; then
@@ -166,7 +208,7 @@ apply_rules() {
 		return 1
 	fi
 	rm -f "$WG_STATE/error"
-	logger -t webrtc-guard -p daemon.notice -- "Applied mode=$WG_MODE"
+	logger -t webrtc-guard -p daemon.notice -- "Applied mode=$WG_MODE allow_cf=$WG_ALLOW_CF"
 }
 
 show_status() {
@@ -179,6 +221,7 @@ show_status() {
 	json_add_boolean configured "$([ "$WG_ENABLED" = 1 ] && printf 1 || printf 0)"
 	json_add_boolean active "$active"
 	json_add_string mode "$WG_MODE"
+	json_add_boolean allow_cloudflare_tunnel "$([ "$WG_ALLOW_CF" = 1 ] && printf 1 || printf 0)"
 	json_add_string error "$error"
 	json_add_string rules "$rules"
 	json_dump

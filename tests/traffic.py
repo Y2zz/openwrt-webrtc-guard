@@ -38,7 +38,7 @@ def serve(address4, address6):
 
     for family, address in [(socket.AF_INET, address4), (socket.AF_INET6, address6)]:
         for protocol, handler in [(socket.SOCK_DGRAM, udp), (socket.SOCK_STREAM, tcp)]:
-            for port in [53, 123, 443, 3478, 5349, 40000]:
+            for port in [53, 123, 443, 3478, 5349, 7844, 40000]:
                 if protocol == socket.SOCK_STREAM and port == 443:
                     continue  # OpenWrt's real uhttpd HTTPS endpoint is used here.
                 server = socket.socket(family, protocol)

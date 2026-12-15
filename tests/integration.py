@@ -52,12 +52,15 @@ class Suite:
         self.packet("IPv6 扩展头基线可达", True, 6, payload="stun", raw="extension")
 
         self.configure()
+        self.check("默认启用 Cloudflare Tunnel 放行规则", "Cloudflare Tunnel UDP" in self.state()["rules"])
         for version in (4, 6):
             self.packet(f"IPv{version} 非标准端口 STUN 被拦截", False, version, payload="stun")
             self.packet(f"IPv{version} UDP 3478 被拦截", False, version, port=3478)
             self.packet(f"IPv{version} TCP 5349 被拦截", False, version, port=5349, protocol="tcp")
             self.packet(f"IPv{version} 普通 UDP 保留", True, version)
             self.packet(f"IPv{version} DNS 端口保留", True, version, port=53)
+            self.packet(f"IPv{version} Cloudflare Tunnel UDP 7844 放行", True, version, port=7844)
+            self.packet(f"IPv{version} Cloudflare Tunnel TCP 7844 放行", True, version, port=7844, protocol="tcp")
             self.packet(f"IPv{version} 同 cookie 非 STUN 类型保留", True, version, payload="not-stun")
             self.packet(f"IPv{version} 短报文保留", True, version, payload="short")
             self.packet(f"IPv{version} TCP 443 保留（防护边界）", True, version, port=443, protocol="tcp")
@@ -83,8 +86,20 @@ class Suite:
             self.packet(f"IPv{version} 严格模式拦截 UDP 443", False, version, port=443)
             self.packet(f"IPv{version} 严格模式放行 DNS", True, version, port=53)
             self.packet(f"IPv{version} 严格模式放行 NTP", True, version, port=123)
+            self.packet(f"IPv{version} 严格模式仍放行 Cloudflare Tunnel UDP", True, version, port=7844)
             self.packet(f"IPv{version} STUN 优先于 DNS 白名单", False, version, port=53, payload="stun")
             self.packet(f"IPv{version} 严格模式保留 TCP 443", True, version, port=443, protocol="tcp")
+
+        self.router("uci", "set", "webrtc-guard.main.allow_cloudflare_tunnel=0")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router(HELPER, "apply")
+        self.check("关闭 Cloudflare Tunnel 放行后规则移除", "Cloudflare Tunnel UDP" not in self.state()["rules"])
+        for version in (4, 6):
+            self.packet(f"IPv{version} 关闭后严格模式拦截 UDP 7844", False, version, port=7844)
+        self.router("uci", "set", "webrtc-guard.main.allow_cloudflare_tunnel=1")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router(HELPER, "apply")
+        self.check("重新开启 Cloudflare Tunnel 放行", "Cloudflare Tunnel UDP" in self.state()["rules"])
 
         for bad in ("0", "65536", "3478;drop", "10-1", "01", "1-2-3", "999999999999999999"):
             old = self.state()["rules"]
@@ -151,7 +166,7 @@ if __name__ == "__main__":
     parser.add_argument("--ipv4", required=True)
     parser.add_argument("--ipv6", default="fd42:7767::1")
     parser.add_argument("--mac", required=True)
-    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.0-1_all.ipk")
+    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.1-1_all.ipk")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suite = Suite(args)

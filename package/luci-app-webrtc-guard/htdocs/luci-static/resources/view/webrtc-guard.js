@@ -85,11 +85,31 @@ return view.extend({
 		o.validate = validatePort;
 		o.description = '默认 3478、5349。UDP STUN 特征识别不依赖端口；此列表用于补充封禁，可能影响其他使用相同端口的服务。';
 
+		o = s.option(form.Flag, 'allow_cloudflare_tunnel', '放行 Cloudflare Tunnel');
+		o.rmempty = false;
+		o.default = '1';
+		o.description = '按目标端口放行 UDP/TCP 7844（cloudflared 连 Cloudflare 边缘的 QUIC/HTTP2）。' +
+			'与 Tailscale 的 STUN SOFTWARE 特征放行不同：Tunnel 不是 STUN，只能靠端口识别。' +
+			'开启后严格模式也不会拦截该端口；关闭则仅按当前模式与白名单处理。';
+
+		o = s.option(form.DynamicList, 'stun_bypass_words', 'STUN 放行特征');
+		o.validate = function(section, value) {
+			if (!value) return true;
+			var values = Array.isArray(value) ? value : [value];
+			if (values.length > 16) return '放行特征词最多 16 个';
+			if (values.some(function(word) {
+				return !/^[A-Za-z0-9._-]{1,20}$/.test(word);
+			})) return '特征词无效：仅允许字母、数字、点、下划线和连字符，最长 20 字节';
+			return true;
+		};
+		o.description = 'STUN 请求首个属性为 SOFTWARE 且值等于特征词时放行。Tailscale 的 STUN 带 SOFTWARE=tailnode，加入后不影响打洞；浏览器裸 STUN 探测仍被拦截。';
+
 		o = s.option(form.DynamicList, 'udp_allow_ports', '严格模式 UDP 放行端口');
 		o.depends('mode', 'strict');
 		o.retain = true;
 		o.validate = validatePort;
-		o.description = '默认保留 DNS、DHCP、NTP、DHCPv6。STUN 特征和封禁端口优先于此白名单；白名单中的加密流量仍可能绕过。';
+		o.description = '默认保留 DNS、DHCP、NTP、DHCPv6。STUN 特征和封禁端口优先于此白名单；' +
+			'Cloudflare Tunnel 端口放行（若启用）优先于本列表。白名单中的加密流量仍可能绕过。';
 
 		var button = E('button', {
 			'class': 'cbi-button cbi-button-action',

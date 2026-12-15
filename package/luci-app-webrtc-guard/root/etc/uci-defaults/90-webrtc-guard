@@ -8,3 +8,8 @@ set firewall.webrtc_guard.path='/usr/libexec/webrtc-guard'
 set firewall.webrtc_guard.fw4_compatible='1'
 commit firewall
 EOF
+# Upgrade path: older installs lack this option; default on so cloudflared is not blocked in strict mode.
+[ -n "$(uci -q get webrtc-guard.main.allow_cloudflare_tunnel)" ] || {
+	uci -q set webrtc-guard.main.allow_cloudflare_tunnel='1'
+	uci -q commit webrtc-guard
+}

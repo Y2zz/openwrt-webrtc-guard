@@ -1,6 +1,7 @@
 config guard 'main'
 	option enabled '0'
 	option mode 'balanced'
+	option allow_cloudflare_tunnel '1'
 	list interfaces 'br-lan'
 	list blocked_ports '3478'
 	list blocked_ports '5349'

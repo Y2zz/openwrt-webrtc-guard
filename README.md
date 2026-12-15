@@ -12,8 +12,10 @@
 - 在指定入口接口拦截客户端流量，使用同一组 `inet` 规则覆盖 IPv4 和 IPv6。
 - 根据 UDP STUN 报文的类型字段和 magic cookie 识别探测，不局限于 3478 端口。
 - 补充封禁可配置的 TCP/UDP 目标端口，默认 3478、5349。
+- 可选放行 Cloudflare Tunnel：按目标端口放行 UDP/TCP **7844**（`cloudflared` 的 QUIC/HTTP2），默认开启；与 Tailscale 的 STUN SOFTWARE 特征放行不同。
+- 可选 STUN 放行特征词（如 Tailscale 的 `tailnode`）：匹配 SOFTWARE 属性后放行打洞探测。
 - 普通模式保留其他 UDP；严格模式额外封禁非白名单 UDP。
-- 严格模式默认放行 UDP 53、67–68、123、546–547。STUN 特征和封禁端口优先于白名单。
+- 严格模式默认放行 UDP 53、67–68、123、546–547。Cloudflare Tunnel 端口放行（若启用）优先于严格模式丢弃；STUN 特征和封禁端口优先于普通 UDP 白名单。
 - 防火墙重载后重新应用；独立 nftables 表；检查通过后原子替换；配置错误保留上一版规则。
 - 显示实际规则、命中计数和应用错误；关闭或卸载时只移除本插件的规则。
 - 默认关闭。检测到软件/硬件 flow offload 配置或活动 flowtable 时拒绝启用，避免误报防护已生效。
@@ -26,11 +28,11 @@
 python3 tools/build_ipk.py
 ```
 
-把下载或本地生成的 `luci-app-webrtc-guard_0.1.0-1_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
+把下载或本地生成的 `luci-app-webrtc-guard_0.1.1-1_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.0-1_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.1-1_all.ipk
 ```
 
 依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`，由 opkg 从与你的固件匹配的软件源安装。不要跨版本安装内核模块。若第三方固件使用 apk，请使用相应 SDK 从源码构建，不要直接安装此 IPK。
@@ -64,8 +66,11 @@ opkg install /tmp/luci-app-webrtc-guard_0.1.0-1_all.ipk
 /usr/libexec/webrtc-guard status
 nft list table inet webrtc_guard
 
-# 启用并应用
+# 启用并应用（Cloudflare Tunnel 7844 默认放行）
 uci set webrtc-guard.main.enabled='1'
+uci set webrtc-guard.main.allow_cloudflare_tunnel='1'
+# Tailscale 打洞需要时再加：
+# uci add_list webrtc-guard.main.stun_bypass_words='tailnode'
 uci commit webrtc-guard
 /etc/init.d/webrtc-guard reload
 
@@ -124,9 +129,9 @@ SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds；本�
 发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；全部必需检查通过后，自动发布 GitHub Release，附上 IPK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.0
-git tag -a v0.1.0 -m 'WebRTC Guard v0.1.0'
-git push origin v0.1.0
+python3 tools/verify.py --tag v0.1.1
+git tag -a v0.1.1 -m 'WebRTC Guard v0.1.1'
+git push origin v0.1.1
 ```
 
 ## 依据
