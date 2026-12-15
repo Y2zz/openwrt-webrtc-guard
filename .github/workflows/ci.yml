@@ -34,6 +34,7 @@ jobs:
         run: |
           shellcheck -s dash -e SC1091 \
             package/luci-app-webrtc-guard/root/usr/libexec/webrtc-guard \
+            package/luci-app-webrtc-guard/root/usr/libexec/webrtc-guard-update \
             package/luci-app-webrtc-guard/root/etc/init.d/webrtc-guard \
             package/luci-app-webrtc-guard/root/etc/uci-defaults/90-webrtc-guard
       - name: Upload package

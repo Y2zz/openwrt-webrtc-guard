@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-webrtc-guard
-PKG_VERSION:=0.1.1
+PKG_VERSION:=0.1.2
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
@@ -14,11 +14,12 @@ define Package/luci-app-webrtc-guard
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=WebRTC network traffic guard
-  DEPENDS:=+luci-base +firewall4 +nftables-json +flock
+  DEPENDS:=+luci-base +firewall4 +nftables-json +flock +uclient-fetch +ca-bundle +jsonfilter
 endef
 
 define Package/luci-app-webrtc-guard/description
   LuCI interface and nftables rules to restrict STUN/TURN and UDP traffic.
+  Optional GitHub Release auto-update with SHA256 verification.
   This package does not disable browser WebRTC APIs or inspect encrypted TURN.
 endef
 
@@ -58,6 +59,10 @@ if [ -z "$${IPKG_INSTROOT}" ]; then
 	/etc/init.d/webrtc-guard disable
 	uci -q delete firewall.webrtc_guard
 	uci commit firewall
+	if [ -f /etc/crontabs/root ]; then
+		sed -i '/# webrtc-guard-auto-update/d' /etc/crontabs/root
+		/etc/init.d/cron reload >/dev/null 2>&1 || true
+	fi
 fi
 exit 0
 endef

@@ -3,11 +3,18 @@
     "description": "Configure WebRTC traffic guard",
     "read": {
       "uci": ["webrtc-guard"],
-      "file": { "/usr/libexec/webrtc-guard status": ["exec"] }
+      "file": {
+        "/usr/libexec/webrtc-guard status": ["exec"],
+        "/usr/libexec/webrtc-guard-update status": ["exec"]
+      }
     },
     "write": {
       "uci": ["webrtc-guard"],
-      "file": { "/usr/libexec/webrtc-guard apply": ["exec"] }
+      "file": {
+        "/usr/libexec/webrtc-guard apply": ["exec"],
+        "/usr/libexec/webrtc-guard-update run": ["exec"],
+        "/usr/libexec/webrtc-guard-update check": ["exec"]
+      }
     }
   }
 }

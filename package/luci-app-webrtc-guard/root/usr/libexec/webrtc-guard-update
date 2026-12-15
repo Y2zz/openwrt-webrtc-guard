@@ -1,0 +1,287 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Check / install luci-app-webrtc-guard updates from the fixed GitHub release channel.
+set -f
+umask 077
+
+. /lib/functions.sh
+
+WG_STATE=/var/run/webrtc-guard
+WG_UPDATE=/tmp/webrtc-guard-update
+WG_LOCK=/var/lock/webrtc-guard-update.lock
+WG_REPO='Y2zz/openwrt-webrtc-guard'
+WG_API="https://api.github.com/repos/${WG_REPO}/releases/latest"
+WG_UA='openwrt-webrtc-guard-update/0.1.2'
+WG_PKG='luci-app-webrtc-guard'
+WG_MANIFEST=
+WG_MODE=run
+
+json_escape() {
+	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+write_status() {
+	local checked_at="$1" result="$2" installed="$3" remote="$4" message="$5" updated="${6:-0}"
+	mkdir -p "$WG_STATE"
+	cat >"$WG_STATE/update.json.new" <<EOF
+{"checked_at":"$(json_escape "$checked_at")","result":"$(json_escape "$result")","installed":"$(json_escape "$installed")","remote":"$(json_escape "$remote")","updated":$updated,"message":"$(json_escape "$message")"}
+EOF
+	mv -f "$WG_STATE/update.json.new" "$WG_STATE/update.json"
+}
+
+fail_status() {
+	local installed remote message
+	installed="$(installed_version)"
+	remote="${WG_REMOTE_VERSION:-}"
+	message="$*"
+	write_status "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" error "$installed" "$remote" "$message" 0
+	logger -t webrtc-guard-update -p daemon.err -- "$message"
+	printf '%s\n' "$message" >&2
+	return 1
+}
+
+installed_version() {
+	local line ver
+	line="$(opkg list-installed "$WG_PKG" 2>/dev/null | head -n 1)"
+	# "luci-app-webrtc-guard - 0.1.1-1"
+	ver="${line##* - }"
+	ver="${ver%%-*}"
+	printf '%s' "$ver"
+}
+
+normalize_version() {
+	local ver="$1"
+	ver="${ver#v}"
+	ver="${ver%%-*}"
+	printf '%s' "$ver"
+}
+
+# Return 0 if $1 > $2 (dotted numeric versions).
+version_gt() {
+	local a="$1" b="$2" a1 a2 a3 b1 b2 b3
+	a="$(normalize_version "$a")"
+	b="$(normalize_version "$b")"
+	[ -n "$a" ] && [ -n "$b" ] || return 1
+	a1="${a%%.*}"; a="${a#*.}"; a2="${a%%.*}"; a3="${a#*.}"; [ "$a3" = "$a" ] && a3=0
+	b1="${b%%.*}"; b="${b#*.}"; b2="${b%%.*}"; b3="${b#*.}"; [ "$b3" = "$b" ] && b3=0
+	[ "$a1" -gt "$b1" ] 2>/dev/null && return 0
+	[ "$a1" -lt "$b1" ] 2>/dev/null && return 1
+	[ "$a2" -gt "$b2" ] 2>/dev/null && return 0
+	[ "$a2" -lt "$b2" ] 2>/dev/null && return 1
+	[ "$a3" -gt "$b3" ] 2>/dev/null
+}
+
+url_allowed() {
+	local url="$1"
+	case "$url" in
+		https://api.github.com/repos/Y2zz/openwrt-webrtc-guard/*) return 0 ;;
+		https://github.com/Y2zz/openwrt-webrtc-guard/releases/download/*) return 0 ;;
+		https://objects.githubusercontent.com/*) return 0 ;;
+		https://release-assets.githubusercontent.com/*) return 0 ;;
+	esac
+	return 1
+}
+
+fetch_url() {
+	local url="$1" out="$2"
+	case "$url" in
+		/*)
+			cp -f "$url" "$out" || return 1
+			return 0
+			;;
+		file://*)
+			cp -f "${url#file://}" "$out" || return 1
+			return 0
+			;;
+	esac
+	url_allowed "$url" || {
+		printf 'Refusing download from untrusted URL\n' >&2
+		return 1
+	}
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -O "$out" "$url" || return 1
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$out" --user-agent="$WG_UA" "$url" || return 1
+	else
+		printf 'uclient-fetch or wget is required\n' >&2
+		return 1
+	fi
+	[ -s "$out" ]
+}
+
+load_release_metadata() {
+	local json="$WG_UPDATE/release.json" tag ipk_name sums_url ipk_url name
+	mkdir -p "$WG_UPDATE"
+	rm -rf "$WG_UPDATE"/*
+	mkdir -p "$WG_UPDATE"
+
+	if [ -n "$WG_MANIFEST" ]; then
+		cp -f "$WG_MANIFEST" "$json" || return 1
+	else
+		fetch_url "$WG_API" "$json" || return 1
+	fi
+
+	command -v jsonfilter >/dev/null 2>&1 || {
+		printf 'jsonfilter is required\n' >&2
+		return 1
+	}
+
+	tag="$(jsonfilter -i "$json" -e '@.tag_name')"
+	[ -n "$tag" ] || return 1
+	WG_REMOTE_VERSION="$(normalize_version "$tag")"
+	[ -n "$WG_REMOTE_VERSION" ] || return 1
+
+	ipk_name=""
+	sums_url=""
+	ipk_url=""
+	# Prefer exact package name matching current PKG pattern.
+	while IFS= read -r name; do
+		case "$name" in
+			luci-app-webrtc-guard_*_all.ipk)
+				ipk_name="$name"
+				ipk_url="$(jsonfilter -i "$json" -e "@.assets[@.name=\"$name\"].browser_download_url")"
+				;;
+			SHA256SUMS)
+				sums_url="$(jsonfilter -i "$json" -e '@.assets[@.name="SHA256SUMS"].browser_download_url')"
+				;;
+		esac
+	done <<EOF
+$(jsonfilter -i "$json" -e '@.assets[*].name')
+EOF
+
+	[ -n "$ipk_name" ] && [ -n "$ipk_url" ] && [ -n "$sums_url" ] || {
+		printf 'Release assets incomplete (need IPK and SHA256SUMS)\n' >&2
+		return 1
+	}
+	WG_IPK_NAME="$ipk_name"
+	WG_IPK_URL="$ipk_url"
+	WG_SUMS_URL="$sums_url"
+}
+
+show_status() {
+	if [ -f "$WG_STATE/update.json" ]; then
+		cat "$WG_STATE/update.json"
+	else
+		printf '%s\n' '{"checked_at":"","result":"never","installed":"'"$(json_escape "$(installed_version)")"'","remote":"","updated":false,"message":"尚未检查更新"}'
+	fi
+}
+
+do_check_or_update() {
+	local install_if_newer="$1" installed remote now
+	installed="$(installed_version)"
+	now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+
+	load_release_metadata || {
+		fail_status '无法读取 GitHub Release 元数据'
+		return 1
+	}
+	remote="$WG_REMOTE_VERSION"
+
+	if [ -z "$installed" ]; then
+		fail_status '未安装 luci-app-webrtc-guard，无法比较版本'
+		return 1
+	fi
+
+	if ! version_gt "$remote" "$installed"; then
+		write_status "$now" up_to_date "$installed" "$remote" "已是最新版本 $installed" 0
+		printf '已是最新版本 %s（远端 %s）\n' "$installed" "$remote"
+		return 0
+	fi
+
+	write_status "$now" available "$installed" "$remote" "发现新版本 $remote" 0
+	printf '发现新版本：已安装 %s，远端 %s\n' "$installed" "$remote"
+
+	[ "$install_if_newer" = 1 ] || return 0
+
+	fetch_url "$WG_SUMS_URL" "$WG_UPDATE/SHA256SUMS" || {
+		fail_status '下载 SHA256SUMS 失败'
+		return 1
+	}
+	fetch_url "$WG_IPK_URL" "$WG_UPDATE/$WG_IPK_NAME" || {
+		fail_status '下载 IPK 失败'
+		return 1
+	}
+
+	# Verify only the IPK line we downloaded.
+	if ! grep -E "[[:space:]]${WG_IPK_NAME}\$" "$WG_UPDATE/SHA256SUMS" >"$WG_UPDATE/SHA256SUMS.one"; then
+		fail_status "SHA256SUMS 中缺少 $WG_IPK_NAME"
+		return 1
+	fi
+	( cd "$WG_UPDATE" && sha256sum -c SHA256SUMS.one ) || {
+		fail_status 'SHA256 校验失败'
+		return 1
+	}
+
+	opkg install --force-reinstall "$WG_UPDATE/$WG_IPK_NAME" || {
+		fail_status "opkg 安装 $WG_IPK_NAME 失败"
+		return 1
+	}
+
+	/usr/libexec/webrtc-guard apply >/dev/null 2>&1 || true
+	/etc/init.d/webrtc-guard reload >/dev/null 2>&1 || true
+
+	installed="$(installed_version)"
+	now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+	write_status "$now" updated "$installed" "$remote" "已更新到 $installed" 1
+	logger -t webrtc-guard-update -p daemon.notice -- "Updated to $installed"
+	printf '已更新到 %s\n' "$installed"
+	return 0
+}
+
+do_cron() {
+	local enabled
+	config_load webrtc-guard
+	config_get enabled main auto_update 0
+	[ "$enabled" = 1 ] || {
+		printf '自动更新未启用，跳过\n'
+		return 0
+	}
+	do_check_or_update 1
+}
+
+usage() {
+	printf 'Usage: %s [status|check|run|cron] [--manifest FILE]\n' "$0" >&2
+	exit 2
+}
+
+# Parse args
+while [ $# -gt 0 ]; do
+	case "$1" in
+		status|check|run|cron)
+			WG_MODE="$1"
+			shift
+			;;
+		--manifest)
+			[ -n "${2:-}" ] || usage
+			WG_MANIFEST="$2"
+			shift 2
+			;;
+		-h|--help)
+			usage
+			;;
+		*)
+			usage
+			;;
+	esac
+done
+
+case "$WG_MODE" in
+	status)
+		show_status
+		exit 0
+		;;
+esac
+
+mkdir -p /var/lock "$WG_STATE"
+exec 9>"$WG_LOCK"
+flock -w 30 9 || {
+	printf '另一个更新操作仍在进行\n' >&2
+	exit 1
+}
+
+case "$WG_MODE" in
+	check) do_check_or_update 0 ;;
+	run) do_check_or_update 1 ;;
+	cron) do_cron ;;
+	*) usage ;;
+esac

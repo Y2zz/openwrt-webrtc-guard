@@ -8,16 +8,45 @@ STOP=15
 # shellcheck disable=SC2034
 USE_PROCD=1
 
+CRON_MARK='# webrtc-guard-auto-update'
+CRON_FILE='/etc/crontabs/root'
+
+sync_cron() {
+	local enabled hour line tmp
+	. /lib/functions.sh
+	config_load webrtc-guard
+	config_get enabled main auto_update 0
+	config_get hour main auto_update_hour 3
+	case "$hour" in
+		''|*[!0-9]*) hour=3 ;;
+	esac
+	[ "$hour" -le 23 ] 2>/dev/null || hour=3
+
+	mkdir -p /etc/crontabs
+	[ -f "$CRON_FILE" ] || touch "$CRON_FILE"
+	tmp="$(mktemp)" || return 1
+	grep -v "$CRON_MARK" "$CRON_FILE" >"$tmp" || true
+	if [ "$enabled" = 1 ]; then
+		line="0 $hour * * * /usr/libexec/webrtc-guard-update cron $CRON_MARK"
+		printf '%s\n' "$line" >>"$tmp"
+	fi
+	mv -f "$tmp" "$CRON_FILE"
+	/etc/init.d/cron reload >/dev/null 2>&1 || true
+}
+
 start_service() {
 	/usr/libexec/webrtc-guard apply
+	sync_cron
 }
 
 reload_service() {
 	/usr/libexec/webrtc-guard apply
+	sync_cron
 }
 
 stop_service() {
 	/usr/libexec/webrtc-guard stop
+	# Keep crontab entry until disabled via UCI; stopping service should not clear schedule.
 }
 
 service_triggers() {

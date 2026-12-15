@@ -7,6 +7,7 @@
 'require tools.widgets as widgets';
 
 var helper = '/usr/libexec/webrtc-guard';
+var updater = '/usr/libexec/webrtc-guard-update';
 
 function getStatus() {
 	return fs.exec(helper, ['status']).then(function(result) {
@@ -16,13 +17,41 @@ function getStatus() {
 	});
 }
 
+function getUpdateStatus() {
+	return fs.exec(updater, ['status']).then(function(result) {
+		if (result.code !== 0)
+			throw new Error(result.stderr || '读取更新状态失败');
+		return JSON.parse(result.stdout);
+	});
+}
+
+function formatUpdate(data) {
+	var parts = [];
+	if (data.checked_at)
+		parts.push('上次检查：' + data.checked_at);
+	else
+		parts.push('尚未检查更新');
+	if (data.installed)
+		parts.push('已安装：' + data.installed);
+	if (data.remote)
+		parts.push('远端：' + data.remote);
+	if (data.result)
+		parts.push('结果：' + data.result);
+	if (data.message)
+		parts.push(data.message);
+	return parts.join('；');
+}
+
 return view.extend({
 	render: function() {
 		var m, s, o;
 		var state = E('p', {}, '正在读取状态…');
+		var updateState = E('p', {}, '正在读取更新状态…');
 		var details = E('pre', { 'style': 'white-space:pre-wrap;max-height:22em;overflow:auto' });
 		var refresh = function() {
-			return getStatus().then(function(data) {
+			return Promise.all([getStatus(), getUpdateStatus()]).then(function(results) {
+				var data = results[0];
+				var update = results[1];
 				var message = data.active ? '防护规则已加载' : '防护规则未加载';
 				if (data.configured && !data.active)
 					message += '；配置已启用，但尚未成功应用';
@@ -33,6 +62,8 @@ return view.extend({
 				state.textContent = message;
 				state.style.color = data.error || (data.configured && !data.active) ? '#b42318' : '';
 				details.textContent = data.rules || '没有活动规则。计数只反映拦截命中，不能证明不存在 IP 泄露。';
+				updateState.textContent = formatUpdate(update);
+				updateState.style.color = update.result === 'error' ? '#b42318' : '';
 			}).catch(function(error) {
 				state.textContent = '无法读取状态：' + error.message;
 				state.style.color = '#b42318';
@@ -111,6 +142,19 @@ return view.extend({
 		o.description = '默认保留 DNS、DHCP、NTP、DHCPv6。STUN 特征和封禁端口优先于此白名单；' +
 			'Cloudflare Tunnel 端口放行（若启用）优先于本列表。白名单中的加密流量仍可能绕过。';
 
+		o = s.option(form.Flag, 'auto_update', '自动更新');
+		o.rmempty = false;
+		o.default = '0';
+		o.description = '每天定时从 GitHub Releases（Y2zz/openwrt-webrtc-guard）检查并安装新版本。' +
+			'仅校验 SHA256SUMS，不是签名信任链。默认关闭。';
+
+		o = s.option(form.Value, 'auto_update_hour', '自动更新时刻（小时）');
+		o.datatype = 'range(0,23)';
+		o.default = '3';
+		o.rmempty = false;
+		o.depends('auto_update', '1');
+		o.description = '每天该整点（路由器本地时区）执行检查；保存并应用后写入 crontab。';
+
 		var button = E('button', {
 			'class': 'cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, function() {
@@ -122,6 +166,20 @@ return view.extend({
 			})
 		}, '重新应用已保存的配置');
 
+		var updateButton = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(this, function() {
+				ui.addNotification(null, E('p', {}, '正在检查并更新…'), 'info');
+				return fs.exec(updater, ['run']).then(function(result) {
+					if (result.code !== 0)
+						ui.addNotification(null, E('p', {}, result.stderr || result.stdout || '更新失败'), 'error');
+					else
+						ui.addNotification(null, E('p', {}, result.stdout || '更新检查完成'), 'info');
+					return refresh();
+				});
+			})
+		}, '立即检查并更新');
+
 		return m.render().then(function(map) {
 			poll.add(refresh, 5);
 			refresh();
@@ -130,6 +188,9 @@ return view.extend({
 					E('h3', {}, '运行状态'), state,
 					E('p', {}, '启用前请先在“网络 → 防火墙”关闭软件和硬件流量卸载。修改配置后点击“保存并应用”，再检查这里的结果。'),
 					button,
+					E('h3', {}, '软件更新'), updateState,
+					E('p', {}, '更新源固定为 GitHub Releases。手动检查不受“自动更新”开关限制。'),
+					updateButton,
 					E('details', {}, [E('summary', {}, '查看规则及拦截计数'), details])
 				])]);
 		});

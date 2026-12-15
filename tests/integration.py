@@ -155,6 +155,46 @@ class Suite:
         self.check("卸载保留 fw4", self.router("nft", "list", "table", "inet", "fw4").returncode == 0)
         self.packet("卸载后 STUN 恢复可达", True, payload="stun")
         self.router("opkg", "install", self.args.ipk)
+        # Auto-update helper: manifest check without hitting the network.
+        pkg_line = self.router("opkg", "list-installed", "luci-app-webrtc-guard").stdout.strip()
+        installed = pkg_line.split(" - ", 1)[1].rsplit("-", 1)[0]
+        ipk_name = self.router("sh", "-c", "basename /src/dist/luci-app-webrtc-guard_*.ipk").stdout.strip()
+        manifest = {
+            "tag_name": f"v{installed}",
+            "assets": [
+                {"name": ipk_name, "browser_download_url": f"/src/dist/{ipk_name}"},
+                {"name": "SHA256SUMS", "browser_download_url": "/src/dist/SHA256SUMS"},
+            ],
+        }
+        self.router("sh", "-c", f"cat > /tmp/wg-manifest-same.json <<'EOF'\n{json.dumps(manifest)}\nEOF")
+        result = self.router("/usr/libexec/webrtc-guard-update", "check", "--manifest", "/tmp/wg-manifest-same.json")
+        status = json.loads(self.router("/usr/libexec/webrtc-guard-update", "status").stdout)
+        self.check("更新检查同版本判定为最新", status.get("result") == "up_to_date" and result.returncode == 0)
+
+        manifest["tag_name"] = "v9.9.9"
+        self.router("sh", "-c", f"cat > /tmp/wg-manifest-new.json <<'EOF'\n{json.dumps(manifest)}\nEOF")
+        self.router("/usr/libexec/webrtc-guard-update", "check", "--manifest", "/tmp/wg-manifest-new.json")
+        status = json.loads(self.router("/usr/libexec/webrtc-guard-update", "status").stdout)
+        self.check("更新检查发现更高版本", status.get("result") == "available" and status.get("remote") == "9.9.9")
+
+        self.router("uci", "set", "webrtc-guard.main.auto_update=0")
+        self.router("uci", "commit", "webrtc-guard")
+        cron = self.router("/usr/libexec/webrtc-guard-update", "cron")
+        self.check("自动更新关闭时 cron 跳过", "跳过" in cron.stdout)
+
+        self.router("uci", "set", "webrtc-guard.main.auto_update=1")
+        self.router("uci", "set", "webrtc-guard.main.auto_update_hour=4")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router("/etc/init.d/webrtc-guard", "reload")
+        crontab = self.router("cat", "/etc/crontabs/root").stdout
+        self.check("启用自动更新写入 crontab", "webrtc-guard-auto-update" in crontab and "0 4 * * *" in crontab)
+
+        self.router("uci", "set", "webrtc-guard.main.auto_update=0")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router("/etc/init.d/webrtc-guard", "reload")
+        crontab = self.router("cat", "/etc/crontabs/root").stdout
+        self.check("关闭自动更新移除 crontab", "webrtc-guard-auto-update" not in crontab)
+
         self.configure(enabled="0")
         return self.results
 
@@ -166,7 +206,7 @@ if __name__ == "__main__":
     parser.add_argument("--ipv4", required=True)
     parser.add_argument("--ipv6", default="fd42:7767::1")
     parser.add_argument("--mac", required=True)
-    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.1-1_all.ipk")
+    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.2-1_all.ipk")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suite = Suite(args)

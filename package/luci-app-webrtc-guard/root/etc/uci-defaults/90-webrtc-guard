@@ -13,3 +13,11 @@ EOF
 	uci -q set webrtc-guard.main.allow_cloudflare_tunnel='1'
 	uci -q commit webrtc-guard
 }
+[ -n "$(uci -q get webrtc-guard.main.auto_update)" ] || {
+	uci -q set webrtc-guard.main.auto_update='0'
+	uci -q commit webrtc-guard
+}
+[ -n "$(uci -q get webrtc-guard.main.auto_update_hour)" ] || {
+	uci -q set webrtc-guard.main.auto_update_hour='3'
+	uci -q commit webrtc-guard
+}
