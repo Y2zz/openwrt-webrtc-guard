@@ -6,6 +6,7 @@ ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 PREFIX="${APK_PREFIX:-"$ROOT/.tools/apk-prefix"}"
 SRC="${APK_SRC:-/tmp/apk-tools-src/apk-tools}"
 COMMIT="${APK_COMMIT:-b5a31c0d865342ad80be10d68f1bb3d3ad9b0866}"
+ARCHIVE_URL="https://github.com/alpinelinux/apk-tools/archive/${COMMIT}.tar.gz"
 
 if [ -x "$PREFIX/bin/apk" ]; then
 	if "$PREFIX/bin/apk" --version >/dev/null 2>&1; then
@@ -32,9 +33,23 @@ if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; the
 fi
 
 if [ ! -f "$SRC/meson.build" ]; then
+	rm -rf "$SRC"
 	mkdir -p "$(dirname "$SRC")"
-	git clone --depth 80 https://gitlab.alpinelinux.org/alpine/apk-tools.git "$SRC"
-	git -C "$SRC" checkout --detach "$COMMIT"
+	work="$(mktemp -d)"
+	archive="$work/apk-tools.tar.gz"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 3 --retry-delay 2 -o "$archive" "$ARCHIVE_URL"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$archive" "$ARCHIVE_URL"
+	else
+		printf 'curl or wget is required to download apk-tools\n' >&2
+		exit 1
+	fi
+	tar -xzf "$archive" -C "$work"
+	extracted="$(find "$work" -mindepth 1 -maxdepth 1 -type d -name 'apk-tools-*' | head -n 1)"
+	[ -n "$extracted" ] && [ -f "$extracted/meson.build" ]
+	mv "$extracted" "$SRC"
+	rm -rf "$work"
 fi
 
 meson setup "$SRC/build" "$SRC" \
