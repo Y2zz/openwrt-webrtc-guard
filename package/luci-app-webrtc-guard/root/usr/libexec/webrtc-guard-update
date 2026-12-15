@@ -111,9 +111,9 @@ fetch_url() {
 
 load_release_metadata() {
 	local json="$WG_UPDATE/release.json" tag ipk_name sums_url ipk_url name
-	mkdir -p "$WG_UPDATE"
-	rm -rf "$WG_UPDATE"/*
-	mkdir -p "$WG_UPDATE"
+	mkdir -p "${WG_UPDATE:?}"
+	rm -rf "${WG_UPDATE:?}"
+	mkdir -p "${WG_UPDATE:?}"
 
 	if [ -n "$WG_MANIFEST" ]; then
 		cp -f "$WG_MANIFEST" "$json" || return 1
@@ -149,10 +149,10 @@ load_release_metadata() {
 $(jsonfilter -i "$json" -e '@.assets[*].name')
 EOF
 
-	[ -n "$ipk_name" ] && [ -n "$ipk_url" ] && [ -n "$sums_url" ] || {
+	if [ -z "$ipk_name" ] || [ -z "$ipk_url" ] || [ -z "$sums_url" ]; then
 		printf 'Release assets incomplete (need IPK and SHA256SUMS)\n' >&2
 		return 1
-	}
+	fi
 	WG_IPK_NAME="$ipk_name"
 	WG_IPK_URL="$ipk_url"
 	WG_SUMS_URL="$sums_url"
