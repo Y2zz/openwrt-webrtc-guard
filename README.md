@@ -6,6 +6,18 @@
 
 **路由器无法彻底关闭浏览器 WebRTC，也不能保证完全防止 IP 泄露。**
 
+## 界面
+
+安装后出现在 **服务 → WebRTC 防护**。四个分页：运行概况、基础防护、端口与例外、软件更新；打开页面默认停在运行概况。
+
+![运行概况：版本、防护状态、拦截与放行计数](docs/images/luci-overview.png)
+
+![基础防护：启用、模式、受控入口接口](docs/images/luci-protect.png)
+
+![端口与例外：封禁端口、Cloudflare Tunnel、Tailscale 特征](docs/images/luci-except.png)
+
+![软件更新：检查更新与每日自动更新](docs/images/luci-update.png)
+
 ## 已实现
 
 - 中文 LuCI 页面：服务 → WebRTC 防护。
