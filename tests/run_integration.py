@@ -87,8 +87,12 @@ def main(report, version, pkg):
         info = json.loads(docker("inspect", router).stdout)[0]["NetworkSettings"]["Networks"][prefix]
         address, gateway, length = info["IPAddress"], info["Gateway"], info["IPPrefixLen"]
         netmask = str(ipaddress.ip_network(f"{address}/{length}", strict=False).netmask)
-        docker("exec", router, "sh", "-c", "mkdir -p /var/run/ubus; /sbin/ubusd -s /var/run/ubus/ubus.sock >/tmp/ubusd.log 2>&1 &")
-        wait_for("ip", "link", "show", "dev", "br-lan")
+        docker("exec", router, "sh", "-c",
+               "mkdir -p /var/run/ubus; "
+               "/sbin/ubusd -s /var/run/ubus/ubus.sock >/tmp/ubusd.log 2>&1 & "
+               "[ -s /etc/config/network ] || /bin/config_generate; "
+               "/etc/init.d/network start || true")
+        wait_for("ip", "link", "show", "br-lan")
         # 25.x stores lan addresses as CIDR lists; 24.x still uses ipaddr+netmask.
         if pkg == "apk":
             docker("exec", router, "uci", "-q", "delete", "network.lan.ipaddr", check=False)
@@ -100,8 +104,11 @@ def main(report, version, pkg):
             for key, value in (("ipaddr", address), ("netmask", netmask), ("gateway", gateway), ("dns", "127.0.0.11")):
                 docker("exec", router, "uci", "set", f"network.lan.{key}={value}")
         docker("exec", router, "uci", "commit", "network")
-        docker("exec", router, "/etc/init.d/network", "reload")
-        wait_for("sh", "-c", f"ip -4 addr show dev br-lan | grep -F 'inet {address}/'")
+        docker("exec", router, "/etc/init.d/network", "reload", check=False)
+        docker("exec", router, "sh", "-c",
+               f"ip addr add {address}/{length} dev br-lan 2>/dev/null || true; "
+               "ip link set br-lan up; ip link set eth0 up")
+        wait_for("sh", "-c", f"ip -4 addr show br-lan | grep -F 'inet {address}/'")
         suffix = ".apk" if pkg == "apk" else ".ipk"
         packages = list((ROOT / "dist").glob(f"*{suffix}"))
         if len(packages) != 1:
@@ -109,7 +116,8 @@ def main(report, version, pkg):
         package = "/src/dist/" + packages[0].name
         if pkg == "apk":
             docker("exec", router, "apk", "update")
-            docker("exec", router, "apk", "add", "--allow-untrusted", "--force-overwrite", package)
+            docker("exec", router, "apk", "add", "curl")
+            docker("exec", router, "apk", "--allow-untrusted", "--force-overwrite", "add", package)
         else:
             docker("exec", router, "opkg", "update")
             docker("exec", router, "opkg", "install", package)
