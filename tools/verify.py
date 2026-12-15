@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from build_apk import build as build_apk
 from build_ipk import PACKAGE, ROOT, build
 
 
@@ -64,10 +65,23 @@ def verify(tag=None):
                             raise ValueError(f"Packaged content differs: {name}")
                         if source.read_bytes().startswith(b"#!/bin/sh") and not payload.getmember(name).mode & 0o111:
                             raise ValueError(f"Packaged script is not executable: {name}")
-    digest = hashlib.sha256(content).hexdigest()
-    (ROOT / "dist/SHA256SUMS").write_text(f"{digest}  {result.name}\n")
-    print(f"Source checks, package checks and reproducibility passed: {result.name}")
-    print(f"SHA256: {digest}")
+
+    apk = build_apk(ROOT / "dist")
+    apk_content = apk.read_bytes()
+    if not apk_content.startswith(b"ADB"):
+        raise ValueError("APK is not APKv3")
+    with tempfile.TemporaryDirectory() as scratch:
+        if build_apk(Path(scratch)).read_bytes() != apk_content:
+            raise ValueError("APK build is not reproducible")
+
+    sums = ROOT / "dist/SHA256SUMS"
+    lines = []
+    for path in sorted((result, apk), key=lambda item: item.name):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {path.name}\n")
+        print(f"{path.name} SHA256: {digest}")
+    sums.write_text("".join(lines))
+    print(f"Source checks, package checks and reproducibility passed: {result.name}, {apk.name}")
 
 
 if __name__ == "__main__":

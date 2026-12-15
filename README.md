@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Y2zz/openwrt-webrtc-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Y2zz/openwrt-webrtc-guard/actions/workflows/ci.yml)
 
-面向 **OpenWrt 24.10.5 / firewall4 / LuCI 24.10** 的首版插件，目标是减少 WebRTC 的 STUN 探测暴露出口 IP。包内只有 Shell、LuCI JavaScript 和配置文件，`Architecture: all`，不依赖 CPU 指令集。其他系统版本尚未验证。
+面向 **OpenWrt 24.x（opkg）和 25.x（apk）**、firewall4、LuCI 的插件，目标是减少 WebRTC 的 STUN 探测暴露出口 IP。包内只有 Shell、LuCI JavaScript 和配置文件，架构无关（opkg 为 `all`，apk 为 `noarch`）。
 
 **路由器无法彻底关闭浏览器 WebRTC，也不能保证完全防止 IP 泄露。**
 
@@ -30,25 +30,33 @@
 - 严格模式默认放行 UDP 53、67–68、123、546–547。Cloudflare Tunnel 端口放行（若启用）优先于严格模式丢弃；STUN 特征和封禁端口优先于普通 UDP 白名单。
 - 防火墙重载后重新应用；独立 nftables 表；检查通过后原子替换；配置错误保留上一版规则。
 - 显示实际规则、命中计数和应用错误；关闭或卸载时只移除本插件的规则。
-- 可选自动更新：从固定 GitHub Releases 检查/下载 IPK，校验 SHA256SUMS 后安装；默认关闭，LuCI 可开并支持立即检查。
+- 可选自动更新：从固定 GitHub Releases 检查/下载与当前系统匹配的 IPK 或 APK，校验 SHA256SUMS 后安装；默认关闭，LuCI 可开并支持立即检查。
 - 默认关闭防护。检测到软件/硬件 flow offload 配置或活动 flowtable 时拒绝启用，避免误报防护已生效。
 
 ## 安装
 
-适用于使用 **opkg** 的 OpenWrt 24.10.5。可以直接从 [GitHub Releases](https://github.com/Y2zz/openwrt-webrtc-guard/releases/latest) 下载 IPK 和 SHA256SUMS，并核对校验和；也可以从源码仓库获取项目后，在电脑上的项目根目录生成安装包：
+可以从 [GitHub Releases](https://github.com/Y2zz/openwrt-webrtc-guard/releases/latest) 下载安装包和 SHA256SUMS 并核对校验和；也可以在项目根目录本地生成：
 
 ```sh
 python3 tools/build_ipk.py
+sh tools/bootstrap_apk_tools.sh
+python3 tools/build_apk.py
 ```
 
-把下载或本地生成的 `luci-app-webrtc-guard_0.1.5-6_all.ipk` 上传到路由器 `/tmp/`，在路由器执行：
+**OpenWrt 24.x（opkg）** 把 `luci-app-webrtc-guard_0.1.6-1_all.ipk` 上传到 `/tmp/` 后：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.5-6_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.6-1_all.ipk
 ```
 
-依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`curl`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由 opkg 从与你的固件匹配的软件源安装。不要跨版本安装内核模块。若第三方固件使用 apk，请使用相应 SDK 从源码构建，不要直接安装此 IPK。
+**OpenWrt 25.x（apk）** 把 `luci-app-webrtc-guard_0.1.6-r1_noarch.apk` 上传到 `/tmp/` 后：
+
+```sh
+apk add --allow-untrusted /tmp/luci-app-webrtc-guard_0.1.6-r1_noarch.apk
+```
+
+依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`curl`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由固件对应的包管理器安装。不要跨版本安装内核模块。24.x 不要装 APK，25.x 不要装 IPK。
 
 安装后刷新 LuCI 页面；菜单未出现时重新登录。首次安装默认不拦截流量。
 
@@ -116,8 +124,9 @@ uci set webrtc-guard.main.enabled='0'
 uci commit webrtc-guard
 /usr/libexec/webrtc-guard apply
 
-# 卸载（配置文件可能由 opkg 保留）
-opkg remove luci-app-webrtc-guard
+# 卸载（配置文件可能由包管理器保留）
+opkg remove luci-app-webrtc-guard    # 24.x
+apk del luci-app-webrtc-guard        # 25.x
 ```
 
 `/etc/init.d/webrtc-guard stop` 只临时移除规则；若配置仍为启用，后续防火墙重载会再次加载。
@@ -127,15 +136,19 @@ opkg remove luci-app-webrtc-guard
 ```text
 package/luci-app-webrtc-guard/   OpenWrt SDK 标准软件包
 tools/build_ipk.py              纯 Python、可复现的 all 架构 IPK 打包工具
+tools/build_apk.py              调用 apk-tools 3 mkpkg 生成 OpenWrt 25.x APKv3 包
+tools/bootstrap_apk_tools.sh    编译带 mkpkg 的 apk-tools 3.0.5
 tests/                         隔离容器中的安装及真实报文测试
 dist/                          可安装包
 VALIDATION.md                  本次实际验证结果与限制
 ```
 
-本地生成 IPK，无第三方 Python 依赖：
+本地生成 IPK（无第三方 Python 依赖）和 APK（需 apk-tools 3 的 mkpkg）：
 
 ```sh
 python3 tools/build_ipk.py
+sh tools/bootstrap_apk_tools.sh
+python3 tools/build_apk.py
 ```
 
 也可将整个 `package/luci-app-webrtc-guard` 目录复制到 **与你固件匹配的 OpenWrt SDK** 的 `package/` 下，然后执行：
@@ -145,18 +158,18 @@ make defconfig
 make package/luci-app-webrtc-guard/compile V=s
 ```
 
-SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds；本地 Python 工具生成传统 opkg 格式包，不是 SDK 编译结果。升级安装保留 `/etc/config/webrtc-guard`。
+SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds。本地 Python 工具分别生成 opkg IPK 与 APKv3 包。升级安装保留 `/etc/config/webrtc-guard`。
 
 ## GitHub Actions 与发布
 
-推送 `main`、创建 Pull Request 或手动触发 [CI](https://github.com/Y2zz/openwrt-webrtc-guard/actions/workflows/ci.yml) 后，自动检查源码语法、ShellCheck、IPK 内容及可复现性，并运行官方 OpenWrt 24.10.5 用户态容器的真实 IPv4/IPv6 报文测试。安装包、校验和及测试证据作为 Actions artifacts 保留 14 天。容器测试使用运行器宿主内核，不代替实体路由器验证。
+推送 `main`、创建 Pull Request 或手动触发 [CI](https://github.com/Y2zz/openwrt-webrtc-guard/actions/workflows/ci.yml) 后，自动检查源码、ShellCheck，并打包 **24.x IPK** 与 **25.x APK**。随后在官方 OpenWrt **24.10.5（opkg）** 和 **25.12.6（apk）** 用户态容器里跑真实 IPv4/IPv6 报文测试。安装包、校验和及测试证据作为 Actions artifacts 保留 14 天。容器测试使用运行器宿主内核，不代替实体路由器验证。
 
-发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；全部必需检查通过后，自动发布 GitHub Release，附上 IPK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
+发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；打包和 24.x/25.x 测试都通过后，自动发布 GitHub Release，附上 IPK、APK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.5
-git tag -a v0.1.5 -m 'WebRTC Guard v0.1.5'
-git push origin v0.1.5
+python3 tools/verify.py --tag v0.1.6
+git tag -a v0.1.6 -m 'WebRTC Guard v0.1.6'
+git push origin v0.1.6
 ```
 
 ## 依据

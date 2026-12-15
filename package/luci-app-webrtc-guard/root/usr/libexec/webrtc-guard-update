@@ -5,13 +5,15 @@ set -f
 umask 077
 
 . /lib/functions.sh
+# shellcheck source=/usr/libexec/webrtc-guard-common.sh
+. /usr/libexec/webrtc-guard-common.sh
 
 WG_STATE=/var/run/webrtc-guard
 WG_UPDATE=/tmp/webrtc-guard-update
 WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
 WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
-WG_UA='openwrt-webrtc-guard-update/0.1.4'
+WG_UA='openwrt-webrtc-guard-update/0.1.6'
 WG_PKG='luci-app-webrtc-guard'
 WG_MANIFEST=
 WG_MODE=run
@@ -41,12 +43,37 @@ fail_status() {
 }
 
 installed_version() {
-	local line ver
-	line="$(opkg list-installed "$WG_PKG" 2>/dev/null | head -n 1)"
-	# "luci-app-webrtc-guard - 0.1.1-1"
-	ver="${line##* - }"
-	ver="${ver%%-*}"
-	printf '%s' "$ver"
+	normalize_version "$(wg_installed_version)"
+}
+
+pkg_asset_ok() {
+	case "$1" in
+		luci-app-webrtc-guard_*_noarch.apk)
+			wg_pkg_is_apk
+			;;
+		luci-app-webrtc-guard_*_all.ipk)
+			wg_pkg_is_apk && return 1
+			return 0
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
+
+is_pkg_asset() {
+	case "$1" in
+		luci-app-webrtc-guard_*_noarch.apk|luci-app-webrtc-guard_*_all.ipk) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+version_from_pkg_name() {
+	local ver="${1#luci-app-webrtc-guard_}"
+	ver="${ver%%_all.ipk}"
+	ver="${ver%%_noarch.apk}"
+	ver="${ver%-*}"
+	normalize_version "$ver"
 }
 
 normalize_version() {
@@ -114,7 +141,7 @@ fetch_url() {
 }
 
 load_release_from_manifest() {
-	local json="$WG_UPDATE/release.json" tag ipk_name sums_url ipk_url name
+	local json="$WG_UPDATE/release.json" tag pkg_name sums_url pkg_url name
 	cp -f "$WG_MANIFEST" "$json" || return 1
 	command -v jsonfilter >/dev/null 2>&1 || {
 		printf 'jsonfilter is required for --manifest\n' >&2
@@ -124,15 +151,15 @@ load_release_from_manifest() {
 	[ -n "$tag" ] || return 1
 	WG_REMOTE_VERSION="$(normalize_version "$tag")"
 	[ -n "$WG_REMOTE_VERSION" ] || return 1
-	ipk_name=""
+	pkg_name=""
 	sums_url=""
-	ipk_url=""
+	pkg_url=""
 	while IFS= read -r name; do
+		if [ -z "$pkg_name" ] && pkg_asset_ok "$name"; then
+			pkg_name="$name"
+			pkg_url=$(jsonfilter -i "$json" -e "@.assets[@.name='$name'].browser_download_url")
+		fi
 		case "$name" in
-			luci-app-webrtc-guard_*_all.ipk)
-				ipk_name="$name"
-				ipk_url=$(jsonfilter -i "$json" -e "@.assets[@.name='$name'].browser_download_url")
-				;;
 			SHA256SUMS)
 				sums_url=$(jsonfilter -i "$json" -e "@.assets[@.name='SHA256SUMS'].browser_download_url")
 				;;
@@ -140,17 +167,17 @@ load_release_from_manifest() {
 	done <<EOF
 $(jsonfilter -i "$json" -e '@.assets[*].name')
 EOF
-	if [ -z "$ipk_name" ] || [ -z "$ipk_url" ] || [ -z "$sums_url" ]; then
-		printf 'Release assets incomplete (need IPK and SHA256SUMS)\n' >&2
+	if [ -z "$sums_url" ]; then
+		printf 'Release 资源不完整（需要 SHA256SUMS）\n' >&2
 		return 1
 	fi
-	WG_IPK_NAME="$ipk_name"
-	WG_IPK_URL="$ipk_url"
+	WG_PKG_FILE="$pkg_name"
+	WG_PKG_URL="$pkg_url"
 	WG_SUMS_URL="$sums_url"
 }
 
 load_release_metadata() {
-	local sums="$WG_UPDATE/SHA256SUMS.remote" line name ver ipk_name
+	local sums="$WG_UPDATE/SHA256SUMS.remote" line name ver pkg_name
 	mkdir -p "${WG_UPDATE:?}"
 	rm -rf "${WG_UPDATE:?}"
 	mkdir -p "${WG_UPDATE:?}"
@@ -167,37 +194,45 @@ load_release_metadata() {
 		return 1
 	}
 
-	ipk_name=""
+	pkg_name=""
+	fallback=""
 	while IFS= read -r line; do
 		# "digest  filename" or "digest *filename"
 		name="${line##* }"
 		name="${name#\*}"
-		case "$name" in
-			luci-app-webrtc-guard_*_all.ipk)
-				ipk_name="$name"
-				break
-				;;
-		esac
+		is_pkg_asset "$name" || continue
+		if pkg_asset_ok "$name"; then
+			pkg_name="$name"
+			break
+		fi
+		[ -n "$fallback" ] || fallback="$name"
 	done <"$sums"
-	if [ -z "$ipk_name" ]; then
-		printf 'SHA256SUMS 中未找到 luci-app-webrtc-guard IPK\n' >&2
+	ver_name="${pkg_name:-$fallback}"
+	if [ -z "$ver_name" ]; then
+		printf 'SHA256SUMS 中未找到 luci-app-webrtc-guard 安装包\n' >&2
 		return 1
 	fi
-	# luci-app-webrtc-guard_0.1.3-1_all.ipk -> 0.1.3
-	ver="${ipk_name#luci-app-webrtc-guard_}"
-	ver="${ver%%_all.ipk}"
-	ver="${ver%-*}"
-	WG_REMOTE_VERSION="$(normalize_version "$ver")"
+	WG_REMOTE_VERSION="$(version_from_pkg_name "$ver_name")"
 	[ -n "$WG_REMOTE_VERSION" ] || return 1
-	WG_IPK_NAME="$ipk_name"
-	WG_IPK_URL="${WG_LATEST_BASE}/${ipk_name}"
+	WG_PKG_FILE="$pkg_name"
+	WG_PKG_URL=""
+	[ -z "$pkg_name" ] || WG_PKG_URL="${WG_LATEST_BASE}/${pkg_name}"
 }
 
 show_status() {
+	local installed result cached
+	installed="$(installed_version)"
+	if [ -f "$WG_STATE/update.json" ] && command -v jsonfilter >/dev/null 2>&1; then
+		result="$(jsonfilter -i "$WG_STATE/update.json" -e '@.result' 2>/dev/null || true)"
+		cached="$(jsonfilter -i "$WG_STATE/update.json" -e '@.installed' 2>/dev/null || true)"
+		if [ -n "$installed" ] && [ -z "$cached" ] && [ "$result" = error ]; then
+			write_status "" never "$installed" "" "尚未检查更新" 0
+		fi
+	fi
 	if [ -f "$WG_STATE/update.json" ]; then
 		cat "$WG_STATE/update.json"
 	else
-		printf '%s\n' '{"checked_at":"","result":"never","installed":"'"$(json_escape "$(installed_version)")"'","remote":"","updated":false,"message":"尚未检查更新"}'
+		printf '%s\n' '{"checked_at":"","result":"never","installed":"'"$(json_escape "$installed")"'","remote":"","updated":false,"message":"尚未检查更新"}'
 	fi
 }
 
@@ -228,18 +263,23 @@ do_check_or_update() {
 
 	[ "$install_if_newer" = 1 ] || return 0
 
+	if [ -z "$WG_PKG_FILE" ]; then
+		fail_status '有新版本，但暂不支持自动安装'
+		return 1
+	fi
+
 	fetch_url "$WG_SUMS_URL" "$WG_UPDATE/SHA256SUMS" || {
 		fail_status '下载 SHA256SUMS 失败'
 		return 1
 	}
-	fetch_url "$WG_IPK_URL" "$WG_UPDATE/$WG_IPK_NAME" || {
-		fail_status '下载 IPK 失败'
+	fetch_url "$WG_PKG_URL" "$WG_UPDATE/$WG_PKG_FILE" || {
+		fail_status '下载安装包失败'
 		return 1
 	}
 
-	# Verify only the IPK line we downloaded.
-	if ! grep -E "[[:space:]]${WG_IPK_NAME}\$" "$WG_UPDATE/SHA256SUMS" >"$WG_UPDATE/SHA256SUMS.one"; then
-		fail_status "SHA256SUMS 中缺少 $WG_IPK_NAME"
+	# Verify only the package line we downloaded.
+	if ! grep -E "[[:space:]]${WG_PKG_FILE}\$" "$WG_UPDATE/SHA256SUMS" >"$WG_UPDATE/SHA256SUMS.one"; then
+		fail_status "SHA256SUMS 中缺少 $WG_PKG_FILE"
 		return 1
 	fi
 	( cd "$WG_UPDATE" && sha256sum -c SHA256SUMS.one ) || {
@@ -247,10 +287,17 @@ do_check_or_update() {
 		return 1
 	}
 
-	opkg install --force-reinstall "$WG_UPDATE/$WG_IPK_NAME" || {
-		fail_status "opkg 安装 $WG_IPK_NAME 失败"
-		return 1
-	}
+	if wg_pkg_is_apk; then
+		apk add --allow-untrusted --force-overwrite "$WG_UPDATE/$WG_PKG_FILE" || {
+			fail_status "apk 安装 $WG_PKG_FILE 失败"
+			return 1
+		}
+	else
+		opkg install --force-reinstall "$WG_UPDATE/$WG_PKG_FILE" || {
+			fail_status "opkg 安装 $WG_PKG_FILE 失败"
+			return 1
+		}
+	fi
 
 	/usr/libexec/webrtc-guard apply >/dev/null 2>&1 || true
 	/etc/init.d/webrtc-guard reload >/dev/null 2>&1 || true
@@ -309,7 +356,7 @@ esac
 
 mkdir -p /var/lock "$WG_STATE"
 exec 9>"$WG_LOCK"
-flock -w 30 9 || {
+wg_flock_fd 30 9 || {
 	printf '另一个更新操作仍在进行\n' >&2
 	exit 1
 }

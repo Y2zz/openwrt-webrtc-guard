@@ -2,7 +2,7 @@
 
 `integration.py` 会启停防护、修改 UCI、重载防火墙、重新安装及卸载插件。**只对一次性测试容器运行，不能指向生产设备。**
 
-本次使用 macOS ARM64 + Docker Linux VM。路由器容器使用官方 OpenWrt 24.10.5 armsr/armv8 rootfs；其用户态版本和修订号与目标固件一致，内核来自 Docker VM，不等同于路由器内核。
+CI 使用官方 OpenWrt **24.10.5（opkg/IPK）** 和 **25.12.6（apk）** rootfs。本地可用同一脚本；用户态版本与对应发行版一致，内核来自 Docker 宿主，不等同于实体路由器。
 
 ## 自动运行
 
@@ -10,7 +10,10 @@
 
 ```sh
 python3 tools/build_ipk.py
-python3 tests/run_integration.py --report dist/integration-results.json
+python3 tests/run_integration.py --version 24.10.5 --pkg opkg --report dist/integration-results.json
+
+python3 tools/build_apk.py
+python3 tests/run_integration.py --version 25.12.6 --pkg apk --report dist/integration-results-25.json
 ```
 
 脚本根据 Docker 架构选择官方 x86-64 或 ARM64 rootfs，与官方 SHA256 文件核对；创建独立 Docker 网络、路由器、客户端和回显服务；自动配置容器地址、运行测试并清理自己的资源。输出 JSON 测试结果和 `dist/integration.log`，不会连接实体路由器。首次运行需要下载 rootfs、软件包和 Alpine 镜像。GitHub Actions 调用同一个脚本。
@@ -47,7 +50,7 @@ docker exec webrtc-guard-openwrt-test sh -c '
   uci commit network
   /etc/init.d/network reload
 '
-docker exec webrtc-guard-openwrt-test sh -c 'opkg update && opkg install /src/dist/luci-app-webrtc-guard_0.1.5-6_all.ipk'
+docker exec webrtc-guard-openwrt-test sh -c 'opkg update && opkg install /src/dist/luci-app-webrtc-guard_0.1.6-1_all.ipk'
 docker exec webrtc-guard-openwrt-test ip -6 addr add fd42:7767::1/64 dev br-lan
 docker exec webrtc-guard-openwrt-test /etc/init.d/dnsmasq stop
 ```

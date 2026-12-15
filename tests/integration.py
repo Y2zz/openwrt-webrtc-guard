@@ -29,6 +29,31 @@ class Suite:
     def state(self):
         return json.loads(self.router(HELPER, "status").stdout)
 
+    def using_apk(self):
+        return self.args.pkg == "apk"
+
+    def pkg_install(self, force=False):
+        path = self.args.package
+        if self.using_apk():
+            self.router("apk", "add", "--allow-untrusted", "--force-overwrite", path)
+        elif force:
+            self.router("opkg", "install", "--force-reinstall", path)
+        else:
+            self.router("opkg", "install", path)
+
+    def pkg_remove(self):
+        if self.using_apk():
+            self.router("apk", "del", "luci-app-webrtc-guard")
+        else:
+            self.router("opkg", "remove", "luci-app-webrtc-guard")
+
+    def installed_base_version(self):
+        if self.using_apk():
+            line = self.router("apk", "list", "-I", "luci-app-webrtc-guard").stdout.strip().split()[0]
+            return line[len("luci-app-webrtc-guard-"):].rsplit("-", 1)[0]
+        pkg_line = self.router("opkg", "list-installed", "luci-app-webrtc-guard").stdout.strip()
+        return pkg_line.split(" - ", 1)[1].rsplit("-", 1)[0]
+
     def configure(self, mode="balanced", enabled="1"):
         self.router("uci", "set", f"webrtc-guard.main.mode={mode}")
         self.router("uci", "set", f"webrtc-guard.main.enabled={enabled}")
@@ -143,26 +168,26 @@ class Suite:
         self.configure()
 
         # Repeat an installation to exercise conffile preservation and idempotent hooks.
-        self.router("opkg", "install", "--force-reinstall", self.args.ipk)
+        self.pkg_install(force=True)
         self.check("重复安装保留已启用配置", self.state()["configured"] and self.state()["active"])
-        # Exercise OpenWrt SDK's default_postinst ordering with the real library.
-        self.router("sh", "-c", "cp /usr/lib/opkg/info/luci-app-webrtc-guard.postinst /usr/lib/opkg/info/luci-app-webrtc-guard.postinst-pkg; cp /src/package/luci-app-webrtc-guard/root/etc/uci-defaults/90-webrtc-guard /etc/uci-defaults/90-webrtc-guard; . /lib/functions.sh; default_postinst /usr/lib/opkg/info/luci-app-webrtc-guard.postinst")
-        self.check("SDK postinst 先执行 uci-defaults 的顺序兼容", self.state()["active"] and self.router("test", "!", "-f", "/etc/uci-defaults/90-webrtc-guard", success=False).returncode == 0)
-        self.router("rm", "-f", "/usr/lib/opkg/info/luci-app-webrtc-guard.postinst-pkg")
-        self.router("opkg", "remove", "luci-app-webrtc-guard")
+        if not self.using_apk():
+            # Exercise OpenWrt SDK's default_postinst ordering with the real library.
+            self.router("sh", "-c", "cp /usr/lib/opkg/info/luci-app-webrtc-guard.postinst /usr/lib/opkg/info/luci-app-webrtc-guard.postinst-pkg; cp /src/package/luci-app-webrtc-guard/root/etc/uci-defaults/90-webrtc-guard /etc/uci-defaults/90-webrtc-guard; . /lib/functions.sh; default_postinst /usr/lib/opkg/info/luci-app-webrtc-guard.postinst")
+            self.check("SDK postinst 先执行 uci-defaults 的顺序兼容", self.state()["active"] and self.router("test", "!", "-f", "/etc/uci-defaults/90-webrtc-guard", success=False).returncode == 0)
+            self.router("rm", "-f", "/usr/lib/opkg/info/luci-app-webrtc-guard.postinst-pkg")
+        self.pkg_remove()
         self.check("卸载清除独立规则表", self.router("nft", "list", "table", "inet", "webrtc_guard", success=False).returncode != 0)
         self.check("卸载清除专属 firewall include", self.router("uci", "get", "firewall.webrtc_guard", success=False).returncode != 0)
         self.check("卸载保留 fw4", self.router("nft", "list", "table", "inet", "fw4").returncode == 0)
         self.packet("卸载后 STUN 恢复可达", True, payload="stun")
-        self.router("opkg", "install", self.args.ipk)
+        self.pkg_install()
         # Auto-update helper: manifest check without hitting the network.
-        pkg_line = self.router("opkg", "list-installed", "luci-app-webrtc-guard").stdout.strip()
-        installed = pkg_line.split(" - ", 1)[1].rsplit("-", 1)[0]
-        ipk_name = self.router("sh", "-c", "basename /src/dist/luci-app-webrtc-guard_*.ipk").stdout.strip()
+        installed = self.installed_base_version()
+        pkg_name = Path(self.args.package).name
         manifest = {
             "tag_name": f"v{installed}",
             "assets": [
-                {"name": ipk_name, "browser_download_url": f"/src/dist/{ipk_name}"},
+                {"name": pkg_name, "browser_download_url": f"/src/dist/{pkg_name}"},
                 {"name": "SHA256SUMS", "browser_download_url": "/src/dist/SHA256SUMS"},
             ],
         }
@@ -206,7 +231,8 @@ if __name__ == "__main__":
     parser.add_argument("--ipv4", required=True)
     parser.add_argument("--ipv6", default="fd42:7767::1")
     parser.add_argument("--mac", required=True)
-    parser.add_argument("--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.5-6_all.ipk")
+    parser.add_argument("--pkg", choices=("opkg", "apk"), default="opkg")
+    parser.add_argument("--package", "--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.6-1_all.ipk")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suite = Suite(args)

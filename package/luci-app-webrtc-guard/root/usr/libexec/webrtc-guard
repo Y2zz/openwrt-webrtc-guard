@@ -4,6 +4,8 @@ set -f
 umask 077
 
 . /lib/functions.sh
+# shellcheck source=/usr/libexec/webrtc-guard-common.sh
+. /usr/libexec/webrtc-guard-common.sh
 
 WG_STATE=/var/run/webrtc-guard
 WG_TMP=
@@ -212,9 +214,7 @@ apply_rules() {
 }
 
 package_version() {
-	local line
-	line="$(opkg list-installed luci-app-webrtc-guard 2>/dev/null | head -n 1)"
-	printf '%s' "${line##* - }"
+	wg_installed_version
 }
 
 show_status() {
@@ -239,7 +239,7 @@ case "${1:-apply}" in
 	apply|stop|render)
 		mkdir -p "$WG_STATE" /var/lock
 		exec 9>/var/lock/webrtc-guard.lock
-		flock -w 15 9 || { printf '%s\n' '另一个防护操作仍在进行，请稍后重试。' >&2; exit 1; }
+		wg_flock_fd 15 9 || { printf '%s\n' '另一个防护操作仍在进行，请稍后重试。' >&2; exit 1; }
 		trap '[ -z "$WG_TMP" ] || rm -f "$WG_TMP" "$WG_TMP.log"' EXIT
 		trap 'exit 1' HUP INT TERM
 		case "${1:-apply}" in

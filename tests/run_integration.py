@@ -13,10 +13,9 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "24.10.5"
 
 
-def main(report):
+def main(report, version, pkg):
     report = report.resolve()
     report.parent.mkdir(parents=True, exist_ok=True)
     transcript = report.parent / "integration.log"
@@ -55,12 +54,12 @@ def main(report):
     try:
         architecture = docker("info", "--format", "{{.Architecture}}").stdout.strip()
         if architecture in ("aarch64", "arm64"):
-            target, filename = "armsr/armv8", f"openwrt-{VERSION}-armsr-armv8-rootfs.tar.gz"
+            target, filename = "armsr/armv8", f"openwrt-{version}-armsr-armv8-rootfs.tar.gz"
         elif architecture in ("x86_64", "amd64"):
-            target, filename = "x86/64", f"openwrt-{VERSION}-x86-64-rootfs.tar.gz"
+            target, filename = "x86/64", f"openwrt-{version}-x86-64-rootfs.tar.gz"
         else:
             raise ValueError(f"Unsupported Docker architecture: {architecture}")
-        base_url = f"https://downloads.openwrt.org/releases/{VERSION}/targets/{target}"
+        base_url = f"https://downloads.openwrt.org/releases/{version}/targets/{target}"
         with tempfile.TemporaryDirectory(prefix="webrtc-guard-") as scratch:
             scratch = Path(scratch)
             rootfs, sums = scratch / filename, scratch / "sha256sums"
@@ -93,11 +92,17 @@ def main(report):
         docker("exec", router, "uci", "commit", "network")
         docker("exec", router, "/etc/init.d/network", "reload")
         wait_for("sh", "-c", f"ip -4 addr show dev br-lan | grep -F 'inet {address}/'")
-        docker("exec", router, "opkg", "update")
-        packages = list((ROOT / "dist").glob("*.ipk"))
+        suffix = ".apk" if pkg == "apk" else ".ipk"
+        packages = list((ROOT / "dist").glob(f"*{suffix}"))
         if len(packages) != 1:
-            raise ValueError("Build exactly one IPK in dist before running integration tests")
-        docker("exec", router, "opkg", "install", "/src/dist/" + packages[0].name)
+            raise ValueError(f"Build exactly one {suffix} package in dist before running integration tests")
+        package = "/src/dist/" + packages[0].name
+        if pkg == "apk":
+            docker("exec", router, "apk", "update")
+            docker("exec", router, "apk", "add", "--allow-untrusted", "--force-overwrite", package)
+        else:
+            docker("exec", router, "opkg", "update")
+            docker("exec", router, "opkg", "install", package)
         docker("exec", router, "ip", "-6", "addr", "add", "fd42:7767::1/64", "dev", "br-lan")
         docker("exec", router, "/etc/init.d/dnsmasq", "stop")
         wait_for("sh", "-c", "netstat -ln | grep -q ':443 '")
@@ -120,13 +125,17 @@ def main(report):
             raise RuntimeError("Traffic echo fixture failed to start")
         mac = docker("exec", router, "cat", "/sys/class/net/br-lan/address").stdout.strip()
         run(sys.executable, str(ROOT / "tests/integration.py"), "--router", router, "--client", client,
-            "--ipv4", address, "--mac", mac, "--ipk", "/src/dist/" + packages[0].name, "--report", str(report))
+            "--ipv4", address, "--mac", mac, "--pkg", pkg, "--package", package, "--report", str(report))
+        if pkg == "apk":
+            luci = docker("exec", router, "apk", "list", "-I", "luci-base").stdout
+        else:
+            luci = docker("exec", router, "opkg", "status", "luci-base").stdout
         evidence = json.loads(report.read_text())
         evidence["environment"] = {
-            "openwrt": VERSION, "architecture": architecture, "rootfs_sha256": actual,
+            "openwrt": version, "pkg": pkg, "architecture": architecture, "rootfs_sha256": actual,
             "host_kernel": platform.release(),
             "openwrt_release": docker("exec", router, "cat", "/etc/openwrt_release").stdout,
-            "luci": docker("exec", router, "opkg", "status", "luci-base").stdout,
+            "luci": luci,
         }
         report.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
     finally:
@@ -143,4 +152,7 @@ def main(report):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, default=ROOT / "dist/integration-results.json")
-    main(parser.parse_args().report)
+    parser.add_argument("--version", default="24.10.5", help="Official OpenWrt release used for the rootfs")
+    parser.add_argument("--pkg", choices=("opkg", "apk"), default="opkg")
+    args = parser.parse_args()
+    main(args.report, args.version, args.pkg)

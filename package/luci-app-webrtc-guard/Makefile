@@ -2,8 +2,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-webrtc-guard
-PKG_VERSION:=0.1.5
-PKG_RELEASE:=6
+PKG_VERSION:=0.1.6
+PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
 
@@ -44,6 +44,17 @@ if [ -z "$${IPKG_INSTROOT}" ]; then
 		/etc/uci-defaults/90-webrtc-guard || exit 1
 		rm -f /etc/uci-defaults/90-webrtc-guard
 	fi
+	chown root:root \
+		/usr/libexec/webrtc-guard \
+		/usr/libexec/webrtc-guard-common.sh \
+		/usr/libexec/webrtc-guard-update \
+		/etc/init.d/webrtc-guard \
+		/etc/uci-defaults/90-webrtc-guard \
+		/usr/share/luci/menu.d/luci-app-webrtc-guard.json \
+		/usr/share/rpcd/acl.d/luci-app-webrtc-guard.json \
+		/www/luci-static/resources/view/webrtc-guard.js \
+		/www/luci-static/resources/view/webrtc-guard.css \
+		2>/dev/null || true
 	/etc/init.d/webrtc-guard enable
 	/etc/init.d/webrtc-guard start
 	/etc/init.d/rpcd reload
