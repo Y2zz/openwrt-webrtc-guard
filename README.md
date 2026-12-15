@@ -142,9 +142,9 @@ SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds；本�
 发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；全部必需检查通过后，自动发布 GitHub Release，附上 IPK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.4
-git tag -a v0.1.4 -m 'WebRTC Guard v0.1.4'
-git push origin v0.1.4
+python3 tools/verify.py --tag v0.1.5
+git tag -a v0.1.5 -m 'WebRTC Guard v0.1.5'
+git push origin v0.1.5
 ```
 
 ## 依据
