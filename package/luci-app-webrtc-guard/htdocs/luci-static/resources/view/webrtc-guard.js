@@ -304,11 +304,11 @@ return view.extend({
 		o.onclick = function() {
 			return runLocked(function() {
 				ui.addNotification(null, E('p', {}, '正在检查更新…'), 'info');
-				return fs.exec(updater, ['run']).then(function(result) {
+				return fs.exec(updater, ['check']).then(function(result) {
 					if (result.code !== 0)
-						ui.addNotification(null, E('p', {}, result.stderr || result.stdout || '更新失败'), 'error');
+						ui.addNotification(null, E('p', {}, '暂时无法检查更新，请稍后重试'), 'error');
 					else
-						ui.addNotification(null, E('p', {}, result.stdout || '更新检查完成'), 'info');
+						ui.addNotification(null, E('p', {}, result.stdout || '已是最新版本'), 'info');
 				});
 			});
 		};

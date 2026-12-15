@@ -43,17 +43,17 @@ sh tools/bootstrap_apk_tools.sh
 python3 tools/build_apk.py
 ```
 
-**OpenWrt 24.x（opkg）** 把 `luci-app-webrtc-guard_0.1.6-1_all.ipk` 上传到 `/tmp/` 后：
+**OpenWrt 24.x（opkg）** 把 `luci-app-webrtc-guard_0.1.7-1_all.ipk` 上传到 `/tmp/` 后：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.6-1_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.7-1_all.ipk
 ```
 
-**OpenWrt 25.x（apk）** 把 `luci-app-webrtc-guard_0.1.6-r1_noarch.apk` 上传到 `/tmp/` 后：
+**OpenWrt 25.x（apk）** 把 `luci-app-webrtc-guard_0.1.7-r1_noarch.apk` 上传到 `/tmp/` 后：
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-webrtc-guard_0.1.6-r1_noarch.apk
+apk add --allow-untrusted /tmp/luci-app-webrtc-guard_0.1.7-r1_noarch.apk
 ```
 
 依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`curl`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由固件对应的包管理器安装。不要跨版本安装内核模块。24.x 不要装 APK，25.x 不要装 IPK。
@@ -114,7 +114,7 @@ uci commit webrtc-guard
 
 `render` 只检查配置，`apply` 还会执行 `nft -c` 和实际安装。流量卸载关闭后，如旧 flowtable 仍在，请重载防火墙再应用。第三方加速模块需要自行关闭；插件无法完整发现这些模块。
 
-自动更新仅校验 Release 内 `SHA256SUMS`，不是 GPG 签名链；请只信任本仓库发布的资产。更新通道走 `github.com/.../releases/latest/download/`；若 OpenClash/Fake-IP 拦截 GitHub，请将 `github.com` 与 `githubusercontent.com` 设为 DIRECT。
+自动更新仅校验 Release 内 `SHA256SUMS`，不是 GPG 签名链；请只信任本仓库发布的资产。更新通道走 GitHub Releases；检查失败时可稍后重试。
 
 ## 关闭、恢复与卸载
 
@@ -167,9 +167,9 @@ SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds。本�
 发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；打包和 24.x/25.x 测试都通过后，自动发布 GitHub Release，附上 IPK、APK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.6
-git tag -a v0.1.6 -m 'WebRTC Guard v0.1.6'
-git push origin v0.1.6
+python3 tools/verify.py --tag v0.1.7
+git tag -a v0.1.7 -m 'WebRTC Guard v0.1.7'
+git push origin v0.1.7
 ```
 
 ## 依据

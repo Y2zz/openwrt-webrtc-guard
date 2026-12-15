@@ -13,7 +13,7 @@ WG_UPDATE=/tmp/webrtc-guard-update
 WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
 WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
-WG_UA='openwrt-webrtc-guard-update/0.1.6'
+WG_UA='openwrt-webrtc-guard-update/0.1.7'
 WG_MANIFEST=
 WG_MODE=run
 
@@ -109,7 +109,7 @@ url_allowed() {
 }
 
 fetch_url() {
-	local url="$1" out="$2"
+	local url="$1" out="$2" i
 	case "$url" in
 		/*)
 			cp -f "$url" "$out" || return 1
@@ -124,14 +124,24 @@ fetch_url() {
 		printf 'Refusing download from untrusted URL\n' >&2
 		return 1
 	}
-	# uclient-fetch/BusyBox wget hang on Fake-IP (198.18.0.0/16) TLS;
-	# curl sends SNI and completes the same path.
+	# curl + HTTP/1.1 + IPv4: GitHub HTTP/2 often stalls after the request;
+	# LuCI rpcd timeout is 30s, so keep each try short and retry.
+	# uclient-fetch/BusyBox wget hang on Fake-IP (198.18.0.0/16) TLS.
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 20 --max-time 60 -A "$WG_UA" -o "$out" "$url" || return 1
-	elif command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q -T 20 -O "$out" "$url" || return 1
+		i=0
+		while [ "$i" -lt 2 ]; do
+			if curl -fsSL --http1.1 -4 --connect-timeout 6 --max-time 12 \
+				-A "$WG_UA" -o "$out" "$url" && [ -s "$out" ]; then
+				return 0
+			fi
+			i=$((i + 1))
+		done
+		return 1
+	fi
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 12 -O "$out" "$url" || return 1
 	elif command -v wget >/dev/null 2>&1; then
-		wget -q -T 20 -O "$out" --user-agent="$WG_UA" "$url" || return 1
+		wget -q -T 12 -O "$out" --user-agent="$WG_UA" "$url" || return 1
 	else
 		printf 'curl, uclient-fetch or wget is required\n' >&2
 		return 1
@@ -189,7 +199,7 @@ load_release_metadata() {
 	# Avoid api.github.com (often broken under OpenClash Fake-IP); use latest/download.
 	WG_SUMS_URL="${WG_LATEST_BASE}/SHA256SUMS"
 	fetch_url "$WG_SUMS_URL" "$sums" || {
-		printf '下载 SHA256SUMS 失败；若使用 OpenClash/Fake-IP，请将 github.com 与 githubusercontent.com 设为 DIRECT\n' >&2
+		printf '下载 SHA256SUMS 失败\n' >&2
 		return 1
 	}
 
@@ -241,7 +251,7 @@ do_check_or_update() {
 	now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 	load_release_metadata || {
-		fail_status '无法读取 GitHub Release（检查网络，或将 github.com/githubusercontent.com 直连）'
+		fail_status '暂时无法检查更新，请稍后重试'
 		return 1
 	}
 	remote="$WG_REMOTE_VERSION"
