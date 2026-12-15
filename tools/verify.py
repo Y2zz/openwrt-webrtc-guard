@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -21,7 +22,10 @@ def verify(tag=None):
             ast.parse(path.read_text(), filename=str(path))
     for path in (PACKAGE / "root").rglob("*.json"):
         json.loads(path.read_text())
-    subprocess.run(["node", "--check", str(PACKAGE / "htdocs/luci-static/resources/view/webrtc-guard.js")], check=True)
+    node = shutil.which("node") or shutil.which("nodejs")
+    if not node:
+        raise ValueError("node or nodejs is required")
+    subprocess.run([node, "--check", str(PACKAGE / "htdocs/luci-static/resources/view/webrtc-guard.js")], check=True)
     for path in (PACKAGE / "root").rglob("*"):
         if path.is_file() and path.read_bytes().startswith(b"#!/bin/sh"):
             subprocess.run(["sh", "-n", str(path)], check=True)
@@ -71,8 +75,11 @@ def verify(tag=None):
     if not apk_content.startswith(b"ADB"):
         raise ValueError("APK is not APKv3")
     with tempfile.TemporaryDirectory() as scratch:
-        if build_apk(Path(scratch)).read_bytes() != apk_content:
-            raise ValueError("APK build is not reproducible")
+        other = build_apk(Path(scratch)).read_bytes()
+        if other != apk_content:
+            raise ValueError(
+                f"APK build is not reproducible ({len(apk_content)} vs {len(other)} bytes)"
+            )
 
     sums = ROOT / "dist/SHA256SUMS"
     lines = []

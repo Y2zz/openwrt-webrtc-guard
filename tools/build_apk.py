@@ -121,12 +121,10 @@ def write_openwrt_apk_meta(files: Path) -> None:
 
 
 def maybe_root_chown(stage: Path) -> None:
-    if os.geteuid() == 0:
-        for path in [stage, *stage.rglob("*")]:
-            os.chown(path, 0, 0)
+    if os.geteuid() != 0:
         return
-    if os.environ.get("CI") == "true":
-        subprocess.run(["sudo", "chown", "-R", "0:0", str(stage)], check=True)
+    for path in [stage, *stage.rglob("*")]:
+        os.chown(path, 0, 0)
 
 
 def build(output: Path) -> Path:
@@ -176,7 +174,12 @@ def build(output: Path) -> Path:
         ]
         env = apk_env(apk)
         env["SOURCE_DATE_EPOCH"] = "0"
-        subprocess.run(cmd, check=True, env=env)
+        packed = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        if packed.returncode:
+            raise SystemExit(
+                "apk mkpkg failed:\n"
+                f"{packed.stdout}\n{packed.stderr}".strip()
+            )
     return target
 
 

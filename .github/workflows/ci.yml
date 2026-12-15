@@ -19,6 +19,10 @@ jobs:
     name: Check and package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      SOURCE_DATE_EPOCH: "0"
+      TZ: UTC
+      LC_ALL: C
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -26,15 +30,19 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3 nodejs shellcheck meson ninja-build pkg-config libssl-dev zlib1g-dev curl
+          sudo apt-get install -y -qq python3 shellcheck meson ninja-build pkg-config libssl-dev zlib1g-dev curl
       - name: Bootstrap apk-tools 3
         run: sh tools/bootstrap_apk_tools.sh
       - name: Check sources and reproducible packages
+        env:
+          APK: ${{ github.workspace }}/.tools/apk-prefix/bin/apk
+          LD_LIBRARY_PATH: ${{ github.workspace }}/.tools/apk-prefix/lib
         run: |
+          "$APK" --version
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            python3 tools/verify.py --tag "$GITHUB_REF_NAME"
+            python3 -u tools/verify.py --tag "$GITHUB_REF_NAME"
           else
-            python3 tools/verify.py
+            python3 -u tools/verify.py
           fi
       - name: ShellCheck
         run: |
