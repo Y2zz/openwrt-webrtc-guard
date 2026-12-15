@@ -14,7 +14,6 @@ WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
 WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
 WG_UA='openwrt-webrtc-guard-update/0.1.6'
-WG_PKG='luci-app-webrtc-guard'
 WG_MANIFEST=
 WG_MODE=run
 
