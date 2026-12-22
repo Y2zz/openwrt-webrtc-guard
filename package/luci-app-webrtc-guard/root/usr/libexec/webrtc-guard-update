@@ -13,7 +13,7 @@ WG_UPDATE=/tmp/webrtc-guard-update
 WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
 WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
-WG_UA='openwrt-webrtc-guard-update/0.1.8'
+WG_UA='openwrt-webrtc-guard-update/0.1.9'
 WG_MANIFEST=
 WG_MODE=run
 
@@ -108,8 +108,15 @@ url_allowed() {
 	return 1
 }
 
+curl_get() {
+	local url="$1" out="$2"
+	shift 2
+	curl -fsSL --http1.1 -4 --connect-timeout 6 --max-time 12 \
+		-A "$WG_UA" -o "$out" "$@" "$url" && [ -s "$out" ]
+}
+
 fetch_url() {
-	local url="$1" out="$2" i
+	local url="$1" out="$2" port
 	case "$url" in
 		/*)
 			cp -f "$url" "$out" || return 1
@@ -128,13 +135,10 @@ fetch_url() {
 	# LuCI rpcd timeout is 30s, so keep each try short and retry.
 	# uclient-fetch/BusyBox wget hang on Fake-IP (198.18.0.0/16) TLS.
 	if command -v curl >/dev/null 2>&1; then
-		i=0
-		while [ "$i" -lt 2 ]; do
-			if curl -fsSL --http1.1 -4 --connect-timeout 6 --max-time 12 \
-				-A "$WG_UA" -o "$out" "$url" && [ -s "$out" ]; then
-				return 0
-			fi
-			i=$((i + 1))
+		curl_get "$url" "$out" && return 0
+		# tun 直连 GitHub 常在握手阶段被重置；本机 mixed-port 的 HTTP CONNECT 通常可用。
+		for port in 7688 7890; do
+			curl_get "$url" "$out" -x "http://127.0.0.1:$port" && return 0
 		done
 		return 1
 	fi

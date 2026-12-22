@@ -322,6 +322,21 @@ return view.extend({
 			});
 		};
 
+		o = s.taboption('update', form.Button, '_run_update', '立即更新');
+		o.inputtitle = '立即更新';
+		o.inputstyle = 'important';
+		o.onclick = function() {
+			return runLocked(function() {
+				ui.addNotification(null, E('p', {}, '正在更新…'), 'info');
+				return fs.exec(updater, ['run']).then(function(result) {
+					if (result.code !== 0)
+						ui.addNotification(null, E('p', {}, '暂时无法更新，请稍后重试'), 'error');
+					else
+						ui.addNotification(null, E('p', {}, result.stdout || '已是最新版本'), 'info');
+				});
+			});
+		};
+
 		o = s.taboption('update', form.Flag, 'auto_update', '每天自动更新');
 		o.rmempty = false;
 		o.default = '0';
