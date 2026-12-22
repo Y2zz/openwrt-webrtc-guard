@@ -14,6 +14,7 @@ WG_PORTS=
 WG_ALLOW=
 WG_BYPASS=
 WG_ALLOW_CF=1
+WG_ALLOW_UU=0
 WG_ERROR=
 WG_COUNT=0
 
@@ -31,6 +32,7 @@ load_settings() {
 	config_get WG_ENABLED main enabled 0
 	config_get WG_MODE main mode balanced
 	config_get WG_ALLOW_CF main allow_cloudflare_tunnel 1
+	config_get WG_ALLOW_UU main allow_uu_remote 0
 }
 
 add_interface() {
@@ -120,6 +122,7 @@ validate_settings() {
 	case "$WG_ENABLED" in 0|1) ;; *) fail '启用开关必须为 0 或 1。'; return 1 ;; esac
 	case "$WG_MODE" in balanced|strict) ;; *) fail '不支持的防护模式。'; return 1 ;; esac
 	case "$WG_ALLOW_CF" in 0|1) ;; *) fail 'Cloudflare Tunnel 放行开关必须为 0 或 1。'; return 1 ;; esac
+	case "$WG_ALLOW_UU" in 0|1) ;; *) fail 'UU 远程放行开关必须为 0 或 1。'; return 1 ;; esac
 	WG_COUNT=0
 	config_list_foreach main interfaces add_interface
 	[ -n "$WG_INTERFACES" ] || WG_ERROR='请至少选择一个受控入口接口。'
@@ -157,6 +160,12 @@ EOF
 		printf '\t\tmeta l4proto udp udp length >= %d @th,224,16 0x8022 @th,256,%d 0x%s counter accept comment "WebRTC Guard: STUN bypass %s"\n' \
 			"$minlen" "$bits" "$hex" "$word"
 	done
+	if [ "$WG_ALLOW_UU" = 1 ]; then
+		# UU 远程是标准 ICE/TURN：打洞 Binding 首属性为 USERNAME；中转是 Allocate 等方法。
+		# 网页泄露常用的裸 Binding 仍由后面的 STUN drop 处理。开启后浏览器 WebRTC 打洞也会被放行。
+		printf '\t\tmeta l4proto udp udp length >= 32 @th,64,16 & 0xc000 == 0 @th,96,32 0x2112a442 @th,224,16 0x0006 counter accept comment "WebRTC Guard: UU Remote ICE"\n'
+		printf '\t\tmeta l4proto udp udp length >= 28 @th,64,16 & 0xc000 == 0 @th,96,32 0x2112a442 @th,64,16 & 0x000f != 0x0001 counter accept comment "WebRTC Guard: UU Remote TURN"\n'
+	fi
 	cat <<EOF
 		meta l4proto udp udp length >= 28 @th,64,16 & 0xc000 == 0 @th,96,32 0x2112a442 counter drop comment "WebRTC Guard: STUN UDP"
 EOF
@@ -210,7 +219,7 @@ apply_rules() {
 		return 1
 	fi
 	rm -f "$WG_STATE/error"
-	logger -t webrtc-guard -p daemon.notice -- "Applied mode=$WG_MODE allow_cf=$WG_ALLOW_CF"
+	logger -t webrtc-guard -p daemon.notice -- "Applied mode=$WG_MODE allow_cf=$WG_ALLOW_CF allow_uu=$WG_ALLOW_UU"
 }
 
 package_version() {
@@ -228,6 +237,7 @@ show_status() {
 	json_add_boolean active "$active"
 	json_add_string mode "$WG_MODE"
 	json_add_boolean allow_cloudflare_tunnel "$([ "$WG_ALLOW_CF" = 1 ] && printf 1 || printf 0)"
+	json_add_boolean allow_uu_remote "$([ "$WG_ALLOW_UU" = 1 ] && printf 1 || printf 0)"
 	json_add_string version "$(package_version)"
 	json_add_string error "$error"
 	json_add_string rules "$rules"

@@ -144,6 +144,8 @@ return view.extend({
 					extra.push(modeLabel(data.mode) + '模式');
 				if (data.allow_cloudflare_tunnel)
 					extra.push('Tunnel 放行开');
+				if (data.allow_uu_remote)
+					extra.push('UU 放行开');
 				versionEl.textContent = data.version || update.installed || '未知';
 				setState(protectEl, {
 					text: extra.length ? summary.text + ' · ' + extra.join(' · ') : summary.text,
@@ -157,7 +159,9 @@ return view.extend({
 				allowEl.textContent = formatCount(
 					'Tunnel UDP', counterFor(data.rules, 'WebRTC Guard: Cloudflare Tunnel UDP'),
 					'Tunnel TCP', counterFor(data.rules, 'WebRTC Guard: Cloudflare Tunnel TCP'),
-					'STUN 特征', counterFor(data.rules, 'WebRTC Guard: STUN bypass')
+					'STUN 特征', counterFor(data.rules, 'WebRTC Guard: STUN bypass'),
+					'UU 打洞', counterFor(data.rules, 'WebRTC Guard: UU Remote ICE'),
+					'UU 中转', counterFor(data.rules, 'WebRTC Guard: UU Remote TURN')
 				);
 				setState(updateEl, updateSummary(update));
 				rulesEl.textContent = data.rules || '没有活动规则。计数只反映拦截命中，不能证明不存在 IP 泄露。';
@@ -271,6 +275,11 @@ return view.extend({
 		o.rmempty = false;
 		o.default = '1';
 		o.description = '放行 UDP/TCP 7844。cloudflared 走 QUIC/HTTP2，不是 STUN。';
+
+		o = s.taboption('except', form.Flag, 'allow_uu_remote', '放行网易 UU 远程');
+		o.rmempty = false;
+		o.default = '0';
+		o.description = '放行 UU 的打洞和 UDP 中转。开启后，网页通话的同类打洞也会被放行。';
 
 		o = s.taboption('except', form.DynamicList, 'stun_bypass_words', 'STUN 放行特征');
 		o.validate = function(section, value) {

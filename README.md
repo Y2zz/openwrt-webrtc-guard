@@ -25,9 +25,10 @@
 - 根据 UDP STUN 报文的类型字段和 magic cookie 识别探测，不局限于 3478 端口。
 - 补充封禁可配置的 TCP/UDP 目标端口，默认 3478、5349。
 - 可选放行 Cloudflare Tunnel：按目标端口放行 UDP/TCP **7844**（`cloudflared` 的 QUIC/HTTP2），默认开启；与 Tailscale 的 STUN SOFTWARE 特征放行不同。
+- 可选放行网易 UU 远程：放行 ICE 打洞（首属性 USERNAME）和 UDP TURN 中转；默认关闭。网页泄露用的裸 STUN Binding 仍拦截；开启后浏览器 WebRTC 打洞也会被放行。
 - 可选 STUN 放行特征词（如 Tailscale 的 `tailnode`）：匹配 SOFTWARE 属性后放行打洞探测。
 - 普通模式保留其他 UDP；严格模式额外封禁非白名单 UDP。
-- 严格模式默认放行 UDP 53、67–68、123、546–547。Cloudflare Tunnel 端口放行（若启用）优先于严格模式丢弃；STUN 特征和封禁端口优先于普通 UDP 白名单。
+- 严格模式默认放行 UDP 53、67–68、123、546–547。Cloudflare Tunnel 端口放行（若启用）优先于严格模式丢弃；UU 的 ICE/TURN 放行（若启用）优先于 STUN 丢弃，但严格模式仍会丢弃其媒体 UDP；STUN 特征和封禁端口优先于普通 UDP 白名单。
 - 防火墙重载后重新应用；独立 nftables 表；检查通过后原子替换；配置错误保留上一版规则。
 - 显示实际规则、命中计数和应用错误；关闭或卸载时只移除本插件的规则。
 - 可选自动更新：从固定 GitHub Releases 检查/下载与当前系统匹配的 IPK 或 APK，校验 SHA256SUMS 后安装；默认关闭，LuCI 可开并支持立即检查。
@@ -43,17 +44,17 @@ sh tools/bootstrap_apk_tools.sh
 python3 tools/build_apk.py
 ```
 
-**OpenWrt 24.x（opkg）** 把 `luci-app-webrtc-guard_0.1.7-1_all.ipk` 上传到 `/tmp/` 后：
+**OpenWrt 24.x（opkg）** 把 `luci-app-webrtc-guard_0.1.8-1_all.ipk` 上传到 `/tmp/` 后：
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-webrtc-guard_0.1.7-1_all.ipk
+opkg install /tmp/luci-app-webrtc-guard_0.1.8-1_all.ipk
 ```
 
-**OpenWrt 25.x（apk）** 把 `luci-app-webrtc-guard_0.1.7-r1_noarch.apk` 上传到 `/tmp/` 后：
+**OpenWrt 25.x（apk）** 把 `luci-app-webrtc-guard_0.1.8-r1_noarch.apk` 上传到 `/tmp/` 后：
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-webrtc-guard_0.1.7-r1_noarch.apk
+apk add --allow-untrusted /tmp/luci-app-webrtc-guard_0.1.8-r1_noarch.apk
 ```
 
 依赖 `luci-base`、`firewall4`、`nftables-json`、`flock`、`curl`、`uclient-fetch`、`ca-bundle`、`jsonfilter`，由固件对应的包管理器安装。不要跨版本安装内核模块。24.x 不要装 APK，25.x 不要装 IPK。
@@ -91,6 +92,8 @@ nft list table inet webrtc_guard
 # 启用并应用（Cloudflare Tunnel 7844 默认放行）
 uci set webrtc-guard.main.enabled='1'
 uci set webrtc-guard.main.allow_cloudflare_tunnel='1'
+# 网易 UU 远程打洞需要时再开（网页 WebRTC 打洞也会被放行）：
+# uci set webrtc-guard.main.allow_uu_remote='1'
 # Tailscale 打洞需要时再加：
 # uci add_list webrtc-guard.main.stun_bypass_words='tailnode'
 uci commit webrtc-guard
@@ -167,9 +170,9 @@ SDK 构建使用标准 `package.mk`，无需把此项目放进 LuCI feeds。本�
 发布新版本时更新 `Makefile` 的 `PKG_VERSION`，添加对应的 `docs/releases/v版本号.md`，提交后推送 `v版本号` 标签。CI 会核对标签与版本号；打包和 24.x/25.x 测试都通过后，自动发布 GitHub Release，附上 IPK、APK 和 SHA256SUMS。普通分支和 Pull Request 不会发布版本。第三方 Actions 固定到提交 SHA，只有发布任务具有仓库内容写权限。
 
 ```sh
-python3 tools/verify.py --tag v0.1.7
-git tag -a v0.1.7 -m 'WebRTC Guard v0.1.7'
-git push origin v0.1.7
+python3 tools/verify.py --tag v0.1.8
+git tag -a v0.1.8 -m 'WebRTC Guard v0.1.8'
+git push origin v0.1.8
 ```
 
 ## 依据

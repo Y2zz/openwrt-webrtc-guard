@@ -50,7 +50,7 @@ docker exec webrtc-guard-openwrt-test sh -c '
   uci commit network
   /etc/init.d/network reload
 '
-docker exec webrtc-guard-openwrt-test sh -c 'opkg update && opkg install /src/dist/luci-app-webrtc-guard_0.1.7-1_all.ipk'
+docker exec webrtc-guard-openwrt-test sh -c 'opkg update && opkg install /src/dist/luci-app-webrtc-guard_0.1.8-1_all.ipk'
 docker exec webrtc-guard-openwrt-test ip -6 addr add fd42:7767::1/64 dev br-lan
 docker exec webrtc-guard-openwrt-test /etc/init.d/dnsmasq stop
 ```

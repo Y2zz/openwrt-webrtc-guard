@@ -13,7 +13,7 @@ WG_UPDATE=/tmp/webrtc-guard-update
 WG_LOCK=/var/lock/webrtc-guard-update.lock
 WG_REPO='Y2zz/openwrt-webrtc-guard'
 WG_LATEST_BASE="https://github.com/${WG_REPO}/releases/latest/download"
-WG_UA='openwrt-webrtc-guard-update/0.1.7'
+WG_UA='openwrt-webrtc-guard-update/0.1.8'
 WG_MANIFEST=
 WG_MODE=run
 

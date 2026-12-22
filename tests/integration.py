@@ -126,6 +126,31 @@ class Suite:
         self.router(HELPER, "apply")
         self.check("重新开启 Cloudflare Tunnel 放行", "Cloudflare Tunnel UDP" in self.state()["rules"])
 
+        self.check("默认不放行 UU 远程", "UU Remote ICE" not in self.state()["rules"])
+        for version in (4, 6):
+            self.packet(f"IPv{version} 关闭 UU 时 ICE Binding 被拦截", False, version, payload="stun-ice")
+            self.packet(f"IPv{version} 关闭 UU 时 TURN Allocate 被拦截", False, version, payload="stun-allocate")
+        self.router("uci", "set", "webrtc-guard.main.allow_uu_remote=1")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router(HELPER, "apply")
+        self.check("开启 UU 远程后写入 ICE/TURN 放行规则", "UU Remote ICE" in self.state()["rules"] and "UU Remote TURN" in self.state()["rules"])
+        for version in (4, 6):
+            self.packet(f"IPv{version} UU 放行 ICE Binding", True, version, payload="stun-ice")
+            self.packet(f"IPv{version} UU 放行 TURN Allocate", True, version, payload="stun-allocate")
+            self.packet(f"IPv{version} UU 放行时仍拦截裸 STUN", False, version, payload="stun")
+        self.router("uci", "set", "webrtc-guard.main.mode=strict")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router(HELPER, "apply")
+        for version in (4, 6):
+            self.packet(f"IPv{version} 严格模式 UU 仍放行 ICE Binding", True, version, payload="stun-ice")
+            self.packet(f"IPv{version} 严格模式 UU 仍放行 TURN Allocate", True, version, payload="stun-allocate")
+            self.packet(f"IPv{version} 严格模式 UU 放行时仍拦截裸 STUN", False, version, payload="stun")
+        self.router("uci", "set", "webrtc-guard.main.allow_uu_remote=0")
+        self.router("uci", "set", "webrtc-guard.main.mode=balanced")
+        self.router("uci", "commit", "webrtc-guard")
+        self.router(HELPER, "apply")
+        self.check("关闭 UU 远程后规则移除", "UU Remote ICE" not in self.state()["rules"])
+
         for bad in ("0", "65536", "3478;drop", "10-1", "01", "1-2-3", "999999999999999999"):
             old = self.state()["rules"]
             self.router("uci", "add_list", f"webrtc-guard.main.blocked_ports={bad}")
@@ -232,7 +257,7 @@ if __name__ == "__main__":
     parser.add_argument("--ipv6", default="fd42:7767::1")
     parser.add_argument("--mac", required=True)
     parser.add_argument("--pkg", choices=("opkg", "apk"), default="opkg")
-    parser.add_argument("--package", "--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.7-1_all.ipk")
+    parser.add_argument("--package", "--ipk", default="/src/dist/luci-app-webrtc-guard_0.1.8-1_all.ipk")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suite = Suite(args)

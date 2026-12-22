@@ -57,6 +57,12 @@ def payload(kind):
     transaction = os.urandom(12)
     if kind == "stun":
         return struct.pack("!HHI", 1, 0, 0x2112A442) + transaction
+    if kind == "stun-ice":
+        # Binding Request with USERNAME as the first attribute (ICE connectivity check).
+        attr = struct.pack("!HH", 0x0006, 2) + b"uu\x00\x00"
+        return struct.pack("!HHI", 1, len(attr), 0x2112A442) + transaction + attr
+    if kind == "stun-allocate":
+        return struct.pack("!HHI", 0x0003, 0, 0x2112A442) + transaction
     if kind == "not-stun":
         return struct.pack("!HHI", 0x8001, 0, 0x2112A442) + transaction
     if kind == "short":
